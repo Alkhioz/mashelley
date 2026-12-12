@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -30,7 +31,24 @@ func main() {
 	if err != nil {
 		log.Fatalf("invalid BACKEND_URL %q: %v", backendURL, err)
 	}
+	proxyTimeout := 600 * time.Second
+	if v := strings.TrimSpace(os.Getenv("PROXY_TIMEOUT_SECONDS")); v != "" {
+		if parsed, err := strconv.Atoi(v); err == nil && parsed > 0 {
+			proxyTimeout = time.Duration(parsed) * time.Second
+		}
+	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	if baseTransport, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr := baseTransport.Clone()
+		tr.ResponseHeaderTimeout = proxyTimeout
+		tr.IdleConnTimeout = 90 * time.Second
+		proxy.Transport = tr
+	} else {
+		proxy.Transport = &http.Transport{
+			ResponseHeaderTimeout: proxyTimeout,
+			IdleConnTimeout:       90 * time.Second,
+		}
+	}
 
 	fileServer := http.FileServer(http.Dir(distDir))
 	indexPath := filepath.Join(distDir, "index.html")

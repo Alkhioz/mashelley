@@ -31,6 +31,10 @@ import type {
   WriterConfigSafetyResult,
   WriterLLMConfig,
   MemorySearchResult,
+  AIUsageEvent,
+  AIUsageLimitRuleInput,
+  AdminAIUsageResponse,
+  UserAIUsageSummary,
 } from '../types';
 
 export class ApiError extends Error {
@@ -390,5 +394,20 @@ export const api = {
     }>(`/api/works/${workId}/llm/bible-autofill`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  // AI Usage Rates & Limits
+  getMyAIUsage: () => request<{ usage: UserAIUsageSummary; events: AIUsageEvent[] }>('/api/auth/me/ai-usage'),
+  getAdminAIUsage: () => request<AdminAIUsageResponse>('/api/admin/ai-usage'),
+  updateUserAILimits: (userId: string, limits: AIUsageLimitRuleInput[]) =>
+    request<{ usage: UserAIUsageSummary }>(`/api/admin/ai-usage/users/${userId}/limits`, {
+      method: 'PUT',
+      body: JSON.stringify({ limits }),
+    }),
+  getUserAIEvents: (userId: string) =>
+    request<{ events: AIUsageEvent[] }>(`/api/admin/ai-usage/users/${userId}/events`),
+  resetUserAIUsage: (userId: string) =>
+    request<{ usage: UserAIUsageSummary }>(`/api/admin/ai-usage/users/${userId}/reset`, {
+      method: 'POST',
     }),
 };

@@ -5,6 +5,7 @@ export const en = {
   'nav.writerStyle': 'Writer Style',
   'nav.models': 'Models',
   'nav.users': 'Users',
+  'nav.aiUsage': 'AI Usage',
   'nav.signOut': 'Sign out',
   'auth.checkingSession': 'Checking session...',
   'auth.username': 'Username',
@@ -174,6 +175,28 @@ export const en = {
   'users.createUser': 'Create User',
   'users.active': 'Active',
   'users.disabled': 'Disabled',
+
+  // AI Usage Rates
+  'aiUsage.title': 'AI Usage Rates & Limits',
+  'aiUsage.subtitle': 'Monitor per-user OpenRouter token and USD spend, and enforce rolling budget caps at the API level.',
+  'aiUsage.ephemeralNotice': 'Usage counters live in an ephemeral in-memory keystore (reset on backend restart or via Reset Usage). Limit rules are persisted in SQLite.',
+  'aiUsage.totalSpend': 'Total Spend (USD)',
+  'aiUsage.totalTokens': 'Total Tokens',
+  'aiUsage.totalRequests': 'AI Requests',
+  'aiUsage.limitedUsers': 'Limited Users',
+  'aiUsage.editLimits': 'Edit Limits',
+  'aiUsage.hideLimits': 'Hide Editor',
+  'aiUsage.resetUsage': 'Reset Usage',
+  'aiUsage.recentRequests': 'Recent Requests',
+  'aiUsage.hideRequests': 'Hide Requests',
+  'aiUsage.noLimits': 'No spending limits configured (unlimited).',
+  'aiUsage.addRule': 'Add Rule',
+  'aiUsage.saveLimits': 'Save Limits',
+  'aiUsage.savedLimits': 'Limits saved.',
+  'aiUsage.noEvents': 'No AI requests recorded for this user in the current session.',
+  'aiUsage.limitedBadge': 'Limit Reached',
+  'aiUsage.unlimitedBadge': 'No Caps',
+  'aiUsage.withinLimitsBadge': 'Within Limits',
 } as const;
 
 export type TranslationKey = keyof typeof en;

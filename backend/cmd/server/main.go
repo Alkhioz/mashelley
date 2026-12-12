@@ -15,6 +15,7 @@ import (
 	"mashelley/backend/internal/db"
 	"mashelley/backend/internal/llm"
 	"mashelley/backend/internal/store"
+	"mashelley/backend/internal/usage"
 )
 
 func main() {
@@ -32,9 +33,10 @@ func main() {
 	}
 
 	sm := auth.NewSessionManager(conn, cfg.CookieSecure, cfg.SessionTTLHours)
+	usageTracker := usage.NewTracker()
 	llmClient := llm.NewClient(cfg)
 	pipeline := llm.NewPipeline(llmClient, st)
-	srv := api.NewServer(cfg, st, sm, pipeline)
+	srv := api.NewServer(cfg, st, sm, pipeline, usageTracker)
 
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.Port,

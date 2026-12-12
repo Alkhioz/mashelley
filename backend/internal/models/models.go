@@ -518,6 +518,57 @@ type ChapterBrief struct {
 	Summary       string `json:"summary"`
 }
 
+type AIUsageLimit struct {
+	ID            string  `json:"id"`
+	UserID        string  `json:"user_id"`
+	Label         string  `json:"label"`
+	MaxCostUSD    float64 `json:"max_cost_usd"`
+	WindowSeconds int64   `json:"window_seconds"`
+	Enabled       bool    `json:"enabled"`
+	CreatedAt     string  `json:"created_at"`
+	UpdatedAt     string  `json:"updated_at"`
+}
+
+type AIUsageEvent struct {
+	ID               string    `json:"id"`
+	UserID           string    `json:"user_id"`
+	Role             ModelRole `json:"role"`
+	ModelID          string    `json:"model_id"`
+	PromptTokens     int       `json:"prompt_tokens"`
+	CompletionTokens int       `json:"completion_tokens"`
+	TotalTokens      int       `json:"total_tokens"`
+	CostUSD          float64   `json:"cost_usd"`
+	CostSource       string    `json:"cost_source"`
+	CreatedAt        string    `json:"created_at"`
+}
+
+type AIUsageWindowStatus struct {
+	LimitID           string  `json:"limit_id"`
+	Label             string  `json:"label"`
+	MaxCostUSD        float64 `json:"max_cost_usd"`
+	WindowSeconds     int64   `json:"window_seconds"`
+	Enabled           bool    `json:"enabled"`
+	SpentUSD          float64 `json:"spent_usd"`
+	RemainingUSD      float64 `json:"remaining_usd"`
+	PercentUsed       float64 `json:"percent_used"`
+	RequestCount      int     `json:"request_count"`
+	TotalTokens       int     `json:"total_tokens"`
+	Exceeded          bool    `json:"exceeded"`
+	RetryAfterSeconds int64   `json:"retry_after_seconds"`
+}
+
+type UserAIUsageSummary struct {
+	User                  User                  `json:"user"`
+	Limits                []AIUsageLimit        `json:"limits"`
+	Windows               []AIUsageWindowStatus `json:"windows"`
+	TotalSpentUSD         float64               `json:"total_spent_usd"`
+	TotalPromptTokens     int                   `json:"total_prompt_tokens"`
+	TotalCompletionTokens int                   `json:"total_completion_tokens"`
+	TotalTokens           int                   `json:"total_tokens"`
+	TotalRequests         int                   `json:"total_requests"`
+	IsLimited             bool                  `json:"is_limited"`
+}
+
 func MarshalJSONString(v any, fallback string) string {
 	b, err := json.Marshal(v)
 	if err != nil {

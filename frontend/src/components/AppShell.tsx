@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { BookOpen, Cpu, Globe, LogOut, Moon, Shield, Feather, Sliders, Sun } from 'lucide-react';
+import { BookOpen, Cpu, Gauge, Globe, LogOut, Moon, Shield, Feather, Sliders, Sun } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { usePreferences } from '../context/PreferencesContext';
 
@@ -59,6 +59,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 >
                   <Shield className="h-4 w-4" />
                   {t('nav.users')}
+                </Link>
+              )}
+              {isAdmin && (
+                <Link
+                  to="/admin/ai-usage"
+                  className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-stone-600 hover:bg-stone-200/60 hover:text-stone-900 [&.active]:bg-stone-200/80 [&.active]:text-stone-900 dark:text-[#d6d3d1] dark:hover:bg-[#322d29] dark:hover:text-white dark:[&.active]:bg-[#3d3732] dark:[&.active]:text-[#fcd34d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/70"
+                >
+                  <Gauge className="h-4 w-4" />
+                  {t('nav.aiUsage')}
                 </Link>
               )}
             </nav>

@@ -1,17 +1,20 @@
 package api
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"mashelley/backend/internal/auth"
 	"mashelley/backend/internal/config"
 	"mashelley/backend/internal/llm"
 	"mashelley/backend/internal/models"
 	"mashelley/backend/internal/store"
+	"mashelley/backend/internal/usage"
 )
 
 type Server struct {
@@ -19,15 +22,27 @@ type Server struct {
 	Store    *store.Store
 	Sessions *auth.SessionManager
 	Pipeline *llm.Pipeline
+	Usage    *usage.Tracker
 }
 
-func NewServer(cfg config.Config, st *store.Store, sm *auth.SessionManager, pl *llm.Pipeline) *Server {
-	return &Server{
+func NewServer(cfg config.Config, st *store.Store, sm *auth.SessionManager, pl *llm.Pipeline, tracker ...*usage.Tracker) *Server {
+	var ut *usage.Tracker
+	if len(tracker) > 0 && tracker[0] != nil {
+		ut = tracker[0]
+	} else {
+		ut = usage.NewTracker()
+	}
+	srv := &Server{
 		Cfg:      cfg,
 		Store:    st,
 		Sessions: sm,
 		Pipeline: pl,
+		Usage:    ut,
 	}
+	if pl != nil && pl.Client != nil {
+		pl.Client.SetUsageGuard(&storeUsageGuard{store: st, tracker: ut})
+	}
+	return srv
 }
 
 func (s *Server) Routes() http.Handler {
@@ -115,15 +130,22 @@ func (s *Server) Routes() http.Handler {
 	// LLM Model Configs (admin only) & Harness (writer & admin only — readers strictly blocked)
 	mux.HandleFunc("GET /api/llm/models", adminOnly(s.handleListModelConfigs))
 	mux.HandleFunc("PUT /api/llm/models/{role}", adminOnly(s.handleUpsertModelConfig))
-	mux.HandleFunc("POST /api/llm/work-autofill", writerOrAdmin(s.handleWorkAutofill))
-	mux.HandleFunc("POST /api/works/{workId}/llm/bible-autofill", writerOrAdmin(s.handleBibleAutofill))
-	mux.HandleFunc("POST /api/works/{workId}/llm/bible-seed", writerOrAdmin(s.handleBibleSeed))
-	mux.HandleFunc("POST /api/works/{workId}/llm/cover", writerOrAdmin(s.handleGenerateWorkCover))
-	mux.HandleFunc("POST /api/works/{workId}/llm/plan-beat", writerOrAdmin(s.handlePlanBeat))
-	mux.HandleFunc("POST /api/works/{workId}/llm/draft", writerOrAdmin(s.handleDraftProse))
+	mux.HandleFunc("POST /api/llm/work-autofill", writerOrAdmin(s.requireAIBudget(s.handleWorkAutofill)))
+	mux.HandleFunc("POST /api/works/{workId}/llm/bible-autofill", writerOrAdmin(s.requireAIBudget(s.handleBibleAutofill)))
+	mux.HandleFunc("POST /api/works/{workId}/llm/bible-seed", writerOrAdmin(s.requireAIBudget(s.handleBibleSeed)))
+	mux.HandleFunc("POST /api/works/{workId}/llm/cover", writerOrAdmin(s.requireAIBudget(s.handleGenerateWorkCover)))
+	mux.HandleFunc("POST /api/works/{workId}/llm/plan-beat", writerOrAdmin(s.requireAIBudget(s.handlePlanBeat)))
+	mux.HandleFunc("POST /api/works/{workId}/llm/draft", writerOrAdmin(s.requireAIBudget(s.handleDraftProse)))
 	mux.HandleFunc("POST /api/works/{workId}/llm/validate", writerOrAdmin(s.handleValidateProse))
-	mux.HandleFunc("POST /api/works/{workId}/llm/summarize", writerOrAdmin(s.handleSummarizeChapter))
-	mux.HandleFunc("POST /api/works/{workId}/llm/critique", writerOrAdmin(s.handleCritiqueChapter))
+	mux.HandleFunc("POST /api/works/{workId}/llm/summarize", writerOrAdmin(s.requireAIBudget(s.handleSummarizeChapter)))
+	mux.HandleFunc("POST /api/works/{workId}/llm/critique", writerOrAdmin(s.requireAIBudget(s.handleCritiqueChapter)))
+
+	// AI Usage Rates & Limits
+	mux.HandleFunc("GET /api/auth/me/ai-usage", writerOrAdmin(s.handleGetMyAIUsage))
+	mux.HandleFunc("GET /api/admin/ai-usage", adminOnly(s.handleAdminListAIUsage))
+	mux.HandleFunc("PUT /api/admin/ai-usage/users/{id}/limits", adminOnly(s.handleAdminReplaceUserAILimits))
+	mux.HandleFunc("GET /api/admin/ai-usage/users/{id}/events", adminOnly(s.handleAdminGetUserAIEvents))
+	mux.HandleFunc("POST /api/admin/ai-usage/users/{id}/reset", adminOnly(s.handleAdminResetUserAIUsage))
 
 	return auth.Authenticate(s.Sessions, mux)
 }
@@ -217,7 +239,7 @@ func (s *Server) handleUpdateMyWriterConfig(w http.ResponseWriter, r *http.Reque
 	}
 	safetyRes, err := s.Pipeline.ValidateWriterConfig(r.Context(), cfg)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		s.writePipelineError(w, err)
 		return
 	}
 	if !safetyRes.Safe {
@@ -1018,7 +1040,12 @@ func (s *Server) handleApproveChapter(w http.ResponseWriter, r *http.Request) {
 		handleStoreError(w, err)
 		return
 	}
-	go s.Pipeline.IndexChapterEmbedding(r.Context(), workID, ch.ID, ch.Title, ch.Summary)
+	bgCtx := context.WithoutCancel(r.Context())
+	go func() {
+		ctx, cancel := context.WithTimeout(bgCtx, 60*time.Second)
+		defer cancel()
+		s.Pipeline.IndexChapterEmbedding(ctx, workID, ch.ID, ch.Title, ch.Summary)
+	}()
 	writeJSON(w, http.StatusOK, map[string]any{"chapter": ch})
 }
 
@@ -1085,7 +1112,7 @@ func (s *Server) handlePlanBeat(w http.ResponseWriter, r *http.Request) {
 	}
 	outline, err := s.Pipeline.PlanBeat(r.Context(), workID, body.SceneEntities, body.ChapterTitle, body.ScenePrompt, opts)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		s.writePipelineError(w, err)
 		return
 	}
 	if body.ChapterID != "" {
@@ -1124,7 +1151,7 @@ func (s *Server) handleDraftProse(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.Pipeline.DraftChapter(r.Context(), workID, body.SceneEntities, body.ChapterTitle, body.ScenePrompt, body.BeatOutline, body.ExistingProse, opts)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		s.writePipelineError(w, err)
 		return
 	}
 	if body.ChapterID != "" {
@@ -1164,12 +1191,25 @@ func (s *Server) handleValidateProse(w http.ResponseWriter, r *http.Request) {
 	if body.UseLLM != nil {
 		useLLM = *body.UseLLM
 	}
+	if useLLM {
+		if me := auth.UserFromContext(r.Context()); me != nil {
+			if err := s.checkUserBudget(me.ID); err != nil {
+				var rlErr *usage.RateLimitError
+				if errors.As(err, &rlErr) {
+					writeRateLimitError(w, rlErr)
+					return
+				}
+				writeError(w, http.StatusInternalServerError, "failed to validate AI usage limits")
+				return
+			}
+		}
+	}
 	opts := llm.HarnessOptions{
 		CharacterStateOverrides: body.CharacterStateOverrides,
 	}
 	report, err := s.Pipeline.ValidateChapter(r.Context(), workID, body.SceneEntities, body.Content, useLLM, opts)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		s.writePipelineError(w, err)
 		return
 	}
 	if body.ChapterID != "" {
@@ -1203,7 +1243,7 @@ func (s *Server) handleSummarizeChapter(w http.ResponseWriter, r *http.Request) 
 	}
 	res, err := s.Pipeline.SummarizeChapter(r.Context(), workID, body.SceneEntities, body.ChapterNumber, body.ChapterTitle, body.Content, opts)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		s.writePipelineError(w, err)
 		return
 	}
 	if body.ChapterID != "" {
@@ -1238,7 +1278,7 @@ func (s *Server) handleCritiqueChapter(w http.ResponseWriter, r *http.Request) {
 	}
 	critique, err := s.Pipeline.CritiqueChapter(r.Context(), workID, body.SceneEntities, body.ChapterTitle, body.Content, opts)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		s.writePipelineError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"critique": critique})
@@ -1287,11 +1327,7 @@ func (s *Server) handleBibleAutofill(w http.ResponseWriter, r *http.Request) {
 
 	result, err := s.Pipeline.AutofillBibleEntity(r.Context(), workID, entityType, body.Prompt, body.Existing, mode)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "work not found")
-			return
-		}
-		writeError(w, http.StatusBadGateway, err.Error())
+		s.writePipelineError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -1315,7 +1351,7 @@ func (s *Server) handleWorkAutofill(w http.ResponseWriter, r *http.Request) {
 	}
 	draft, err := s.Pipeline.AutofillWork(r.Context(), body.Prompt, body.Existing)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		s.writePipelineError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"work": draft})
@@ -1339,11 +1375,7 @@ func (s *Server) handleBibleSeed(w http.ResponseWriter, r *http.Request) {
 	}
 	plan, err := s.Pipeline.PlanBibleSeed(r.Context(), workID, body.Prompt)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "work not found")
-			return
-		}
-		writeError(w, http.StatusBadGateway, err.Error())
+		s.writePipelineError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"seed": plan})
@@ -1361,11 +1393,7 @@ func (s *Server) handleGenerateWorkCover(w http.ResponseWriter, r *http.Request)
 	}
 	work, prompt, err := s.Pipeline.GenerateWorkCover(r.Context(), workID, in)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "work not found")
-			return
-		}
-		writeError(w, http.StatusBadGateway, err.Error())
+		s.writePipelineError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

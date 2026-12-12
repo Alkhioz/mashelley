@@ -454,3 +454,73 @@ export interface MemorySearchResult {
   content: string;
   score: number;
 }
+
+export interface AIUsageLimit {
+  id: string;
+  user_id: string;
+  label: string;
+  max_cost_usd: number;
+  window_seconds: number;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AIUsageLimitRuleInput {
+  label: string;
+  max_cost_usd: number;
+  window_seconds: number;
+  enabled: boolean;
+}
+
+export interface AIUsageEvent {
+  id: string;
+  user_id: string;
+  role: ModelRole;
+  model_id: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  cost_source: string;
+  created_at: string;
+}
+
+export interface AIUsageWindowStatus {
+  limit_id: string;
+  label: string;
+  max_cost_usd: number;
+  window_seconds: number;
+  enabled: boolean;
+  spent_usd: number;
+  remaining_usd: number;
+  percent_used: number;
+  request_count: number;
+  total_tokens: number;
+  exceeded: boolean;
+  retry_after_seconds: number;
+}
+
+export interface UserAIUsageSummary {
+  user: User;
+  limits: AIUsageLimit[];
+  windows: AIUsageWindowStatus[];
+  total_spent_usd: number;
+  total_prompt_tokens: number;
+  total_completion_tokens: number;
+  total_tokens: number;
+  total_requests: number;
+  is_limited: boolean;
+}
+
+export interface AdminAIUsageResponse {
+  users: UserAIUsageSummary[];
+  totals: {
+    total_spent_usd: number;
+    total_prompt_tokens: number;
+    total_completion_tokens: number;
+    total_tokens: number;
+    total_requests: number;
+    limited_users: number;
+  };
+}

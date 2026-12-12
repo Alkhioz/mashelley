@@ -19,6 +19,7 @@ type Config struct {
 	OpenRouterBaseURL string
 	AppPublicURL      string
 	AppTitle          string
+	LLMTimeoutSeconds int
 }
 
 func Load() Config {
@@ -26,6 +27,13 @@ func Load() Config {
 	if v := strings.TrimSpace(os.Getenv("SESSION_TTL_HOURS")); v != "" {
 		if parsed, err := strconv.Atoi(v); err == nil && parsed > 0 {
 			ttl = parsed
+		}
+	}
+
+	llmTimeout := 300
+	if v := strings.TrimSpace(os.Getenv("LLM_TIMEOUT_SECONDS")); v != "" {
+		if parsed, err := strconv.Atoi(v); err == nil && parsed > 0 {
+			llmTimeout = parsed
 		}
 	}
 
@@ -78,6 +86,7 @@ func Load() Config {
 		OpenRouterBaseURL: strings.TrimRight(openRouterURL, "/"),
 		AppPublicURL:      appPublicURL,
 		AppTitle:          appTitle,
+		LLMTimeoutSeconds: llmTimeout,
 	}
 }
 

@@ -17,6 +17,7 @@ import { ReaderPage } from './pages/ReaderPage';
 import { StudioPage } from './pages/StudioPage';
 import { ModelSettingsPage } from './pages/ModelSettingsPage';
 import { AdminUsersPage } from './pages/AdminUsersPage';
+import { AdminAIUsagePage } from './pages/AdminAIUsagePage';
 import { WriterSettingsPage } from './pages/WriterSettingsPage';
 
 function RootLayout() {
@@ -124,6 +125,19 @@ const adminUsersRoute = createRoute({
   },
 });
 
+const adminAIUsageRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/admin/ai-usage',
+  component: function ProtectedAIUsage() {
+    const { isAdmin } = useAuth();
+    const { t } = usePreferences();
+    if (!isAdmin) {
+      return <div className="p-8 text-sm text-red-700">{t('auth.adminRequired')}</div>;
+    }
+    return <AdminAIUsagePage />;
+  },
+});
+
 const writerSettingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/settings/writer',
@@ -145,6 +159,7 @@ const routeTree = rootRoute.addChildren([
   studioRoute,
   modelSettingsRoute,
   adminUsersRoute,
+  adminAIUsageRoute,
   writerSettingsRoute,
 ]);
 

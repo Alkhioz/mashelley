@@ -2,10 +2,13 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"mashelley/backend/internal/auth"
 	"mashelley/backend/internal/config"
 	"mashelley/backend/internal/models"
 )
@@ -85,4 +88,108 @@ func TestOpenRouterAttributionHeaders(t *testing.T) {
 			t.Errorf("titles = (%q, %q), want CustomApp", gotOpenRouterTitle, gotXTitle)
 		}
 	})
+}
+
+type mockUsageGuard struct {
+	checkErr error
+	recorded []struct {
+		userID           string
+		role             models.ModelRole
+		modelID          string
+		promptTokens     int
+		completionTokens int
+		totalTokens      int
+		costUSD          float64
+		costSource       string
+	}
+}
+
+func (m *mockUsageGuard) CheckUserBudget(userID string) error {
+	return m.checkErr
+}
+
+func (m *mockUsageGuard) RecordUsage(userID string, role models.ModelRole, modelID string, promptTokens, completionTokens, totalTokens int, costUSD float64, costSource string) {
+	m.recorded = append(m.recorded, struct {
+		userID           string
+		role             models.ModelRole
+		modelID          string
+		promptTokens     int
+		completionTokens int
+		totalTokens      int
+		costUSD          float64
+		costSource       string
+	}{
+		userID:           userID,
+		role:             role,
+		modelID:          modelID,
+		promptTokens:     promptTokens,
+		completionTokens: completionTokens,
+		totalTokens:      totalTokens,
+		costUSD:          costUSD,
+		costSource:       costSource,
+	})
+}
+
+func TestUsageParsingAndBudgetGuard(t *testing.T) {
+	calls := 0
+	var gotUser string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if u, ok := req["user"].(string); ok {
+			gotUser = u
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if calls == 1 {
+			_, _ = w.Write([]byte(`{
+				"choices":[{"message":{"content":"hello"}}],
+				"usage":{"prompt_tokens":120,"completion_tokens":340,"total_tokens":460,"cost":0.0125}
+			}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{
+			"choices":[{"message":{"content":"hello 2"}}],
+			"usage":{"prompt_tokens":50,"completion_tokens":80,"total_tokens":130,"cost":0,"cost_details":{"upstream_inference_cost":0.0042}}
+		}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(config.Config{OpenRouterAPIKey: "test-key"})
+	guard := &mockUsageGuard{}
+	c.SetUsageGuard(guard)
+
+	ctx := auth.WithUser(context.Background(), &models.User{ID: "user-123", Role: models.RoleWriter})
+	mc := models.ModelConfig{Role: models.ModelRoleProseDrafter, ProviderURL: srv.URL, ModelID: "deepseek/deepseek-chat", MaxTokens: 500}
+
+	if _, err := c.ChatCompletion(ctx, mc, []ChatMessage{{Role: "user", Content: "hi"}}); err != nil {
+		t.Fatalf("first ChatCompletion failed: %v", err)
+	}
+	if gotUser != "user-123" {
+		t.Fatalf("expected user=user-123 forwarded to provider, got %q", gotUser)
+	}
+	if len(guard.recorded) != 1 {
+		t.Fatalf("expected 1 recorded usage event, got %d", len(guard.recorded))
+	}
+	rec := guard.recorded[0]
+	if rec.promptTokens != 120 || rec.completionTokens != 340 || rec.totalTokens != 460 || rec.costUSD != 0.0125 || rec.costSource != "openrouter" {
+		t.Fatalf("unexpected recorded usage: %+v", rec)
+	}
+
+	// Second call tests fallback to cost_details.upstream_inference_cost
+	if _, err := c.ChatCompletion(ctx, mc, []ChatMessage{{Role: "user", Content: "hi again"}}); err != nil {
+		t.Fatalf("second ChatCompletion failed: %v", err)
+	}
+	if len(guard.recorded) != 2 || guard.recorded[1].costUSD != 0.0042 || guard.recorded[1].costSource != "openrouter" {
+		t.Fatalf("expected upstream_inference_cost fallback, got %+v", guard.recorded)
+	}
+
+	// Third call blocked by CheckUserBudget before hitting HTTP server
+	guard.checkErr = errors.New("limit exceeded")
+	if _, err := c.ChatCompletion(ctx, mc, []ChatMessage{{Role: "user", Content: "blocked"}}); err == nil {
+		t.Fatalf("expected error when budget check fails")
+	}
+	if calls != 2 {
+		t.Fatalf("expected blocked call not to reach HTTP server (calls=%d)", calls)
+	}
 }

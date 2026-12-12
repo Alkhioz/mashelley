@@ -1158,3 +1158,166 @@ func TestRPGRelationshipsTruthsAndWriterConfig(t *testing.T) {
 		t.Fatalf("expected empty writer config clear to succeed even if guard unavailable, got %d: %s", rrClear.Code, rrClear.Body.String())
 	}
 }
+
+func TestAIUsageRatesAndEnforcement(t *testing.T) {
+	srv, h, cleanup := setupTestServer(t)
+	defer cleanup()
+
+	// Login as admin & create writer1
+	loginAdmin := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]string{
+		"username": "admin",
+		"password": "supersecret123",
+	}, nil)
+	if loginAdmin.Code != http.StatusOK {
+		t.Fatalf("admin login failed: %d", loginAdmin.Code)
+	}
+	adminCookies := loginAdmin.Result().Cookies()
+
+	rrWriter := doReq(t, h, http.MethodPost, "/api/admin/users", map[string]any{
+		"username": "writer1",
+		"password": "writerpass123",
+		"role":     "writer",
+	}, adminCookies)
+	if rrWriter.Code != http.StatusCreated {
+		t.Fatalf("create writer failed: %d %s", rrWriter.Code, rrWriter.Body.String())
+	}
+	var writerCreated struct {
+		User models.User `json:"user"`
+	}
+	_ = json.Unmarshal(rrWriter.Body.Bytes(), &writerCreated)
+	writerID := writerCreated.User.ID
+
+	loginWriter := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]string{
+		"username": "writer1",
+		"password": "writerpass123",
+	}, nil)
+	if loginWriter.Code != http.StatusOK {
+		t.Fatalf("writer login failed: %d", loginWriter.Code)
+	}
+	writerCookies := loginWriter.Result().Cookies()
+
+	// Mock OpenRouter returning usage & cost
+	llmCalls := 0
+	mockOpenRouter := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		llmCalls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"choices":[{"message":{"content":"{\"title\":\"Neon Rain\",\"genre\":\"Sci-Fi\",\"subgenre\":\"Cyberpunk\",\"language\":\"en\",\"synopsis\":\"A courier runs across flooded roofs.\",\"tags\":[\"noir\"],\"notes\":\"\"}"}}],
+			"usage":{"prompt_tokens":100,"completion_tokens":200,"total_tokens":300,"cost":0.60}
+		}`))
+	}))
+	defer mockOpenRouter.Close()
+
+	// Point bible_assistant to mock OpenRouter
+	rrModel := doReq(t, h, http.MethodPut, "/api/llm/models/bible_assistant", map[string]any{
+		"provider_url":     mockOpenRouter.URL,
+		"model_id":         "openai/gpt-4o-mini",
+		"temperature":      0.3,
+		"max_tokens":       1500,
+		"force_json":       true,
+		"api_key_override": "test-openrouter-key",
+	}, adminCookies)
+	if rrModel.Code != http.StatusOK {
+		t.Fatalf("configure model failed: %d %s", rrModel.Code, rrModel.Body.String())
+	}
+
+	// Non-admin cannot access admin AI usage endpoints
+	if rr := doReq(t, h, http.MethodGet, "/api/admin/ai-usage", nil, writerCookies); rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for writer on /api/admin/ai-usage, got %d", rr.Code)
+	}
+	if rr := doReq(t, h, http.MethodPut, "/api/admin/ai-usage/users/"+writerID+"/limits", map[string]any{"limits": []any{}}, writerCookies); rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for writer on PUT limits, got %d", rr.Code)
+	}
+
+	// Admin sets $0.50 / 4h cap for writer1
+	rrSetLimits := doReq(t, h, http.MethodPut, "/api/admin/ai-usage/users/"+writerID+"/limits", map[string]any{
+		"limits": []map[string]any{
+			{
+				"label":          "4h cap",
+				"max_cost_usd":   0.50,
+				"window_seconds": 14400,
+				"enabled":        true,
+			},
+		},
+	}, adminCookies)
+	if rrSetLimits.Code != http.StatusOK {
+		t.Fatalf("set limits failed: %d %s", rrSetLimits.Code, rrSetLimits.Body.String())
+	}
+
+	// First AI call by writer1 succeeds (0 < 0.50 before call) and records $0.60 / 300 tokens
+	rrAutofill1 := doReq(t, h, http.MethodPost, "/api/llm/work-autofill", map[string]any{
+		"prompt": "A cyberpunk courier story",
+	}, writerCookies)
+	if rrAutofill1.Code != http.StatusOK {
+		t.Fatalf("first work-autofill failed: %d %s", rrAutofill1.Code, rrAutofill1.Body.String())
+	}
+	if llmCalls != 1 {
+		t.Fatalf("expected 1 LLM call, got %d", llmCalls)
+	}
+
+	// Verify /api/admin/ai-usage and /api/auth/me/ai-usage reflect usage and is_limited=true
+	rrAdminUsage := doReq(t, h, http.MethodGet, "/api/admin/ai-usage", nil, adminCookies)
+	if rrAdminUsage.Code != http.StatusOK {
+		t.Fatalf("admin ai-usage failed: %d %s", rrAdminUsage.Code, rrAdminUsage.Body.String())
+	}
+	var adminUsageResp struct {
+		Users []models.UserAIUsageSummary `json:"users"`
+	}
+	_ = json.Unmarshal(rrAdminUsage.Body.Bytes(), &adminUsageResp)
+	var foundWriter *models.UserAIUsageSummary
+	for i := range adminUsageResp.Users {
+		if adminUsageResp.Users[i].User.ID == writerID {
+			foundWriter = &adminUsageResp.Users[i]
+			break
+		}
+	}
+	if foundWriter == nil || !foundWriter.IsLimited || foundWriter.TotalTokens != 300 || foundWriter.TotalSpentUSD < 0.59 {
+		t.Fatalf("unexpected writer usage summary: %+v", foundWriter)
+	}
+
+	rrMyUsage := doReq(t, h, http.MethodGet, "/api/auth/me/ai-usage", nil, writerCookies)
+	if rrMyUsage.Code != http.StatusOK {
+		t.Fatalf("me ai-usage failed: %d %s", rrMyUsage.Code, rrMyUsage.Body.String())
+	}
+
+	// Second AI call by writer1 is rejected with 429 Too Many Requests + Retry-After, WITHOUT hitting mock OpenRouter
+	rrAutofill2 := doReq(t, h, http.MethodPost, "/api/llm/work-autofill", map[string]any{
+		"prompt": "Another story",
+	}, writerCookies)
+	if rrAutofill2.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 Too Many Requests, got %d: %s", rrAutofill2.Code, rrAutofill2.Body.String())
+	}
+	if rrAutofill2.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected Retry-After header on 429 response")
+	}
+	if llmCalls != 1 {
+		t.Fatalf("expected blocked request not to hit OpenRouter (llmCalls=%d)", llmCalls)
+	}
+
+	// Admin user is NOT blocked by writer1's limit
+	rrAdminAutofill := doReq(t, h, http.MethodPost, "/api/llm/work-autofill", map[string]any{
+		"prompt": "Admin story",
+	}, adminCookies)
+	if rrAdminAutofill.Code != http.StatusOK {
+		t.Fatalf("expected admin request to succeed independently, got %d: %s", rrAdminAutofill.Code, rrAdminAutofill.Body.String())
+	}
+	if llmCalls != 2 {
+		t.Fatalf("expected 2 LLM calls after admin request, got %d", llmCalls)
+	}
+
+	// Admin resets writer1's usage, allowing writer1 to make requests again
+	rrReset := doReq(t, h, http.MethodPost, "/api/admin/ai-usage/users/"+writerID+"/reset", nil, adminCookies)
+	if rrReset.Code != http.StatusOK {
+		t.Fatalf("reset usage failed: %d %s", rrReset.Code, rrReset.Body.String())
+	}
+	rrAutofill3 := doReq(t, h, http.MethodPost, "/api/llm/work-autofill", map[string]any{
+		"prompt": "Writer story after reset",
+	}, writerCookies)
+	if rrAutofill3.Code != http.StatusOK {
+		t.Fatalf("expected writer request to succeed after reset, got %d: %s", rrAutofill3.Code, rrAutofill3.Body.String())
+	}
+	if llmCalls != 3 {
+		t.Fatalf("expected 3 LLM calls after reset, got %d", llmCalls)
+	}
+	_ = srv
+}
