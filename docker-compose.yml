@@ -23,6 +23,7 @@ services:
       OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
       OPENROUTER_BASE_URL: "${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}"
       APP_PUBLIC_URL: "${APP_PUBLIC_URL:-https://mashelley.example.com}"
+      APP_TITLE: "${APP_TITLE:-Mashelley}"
     volumes:
       - mashelley_data:/data
     restart: unless-stopped

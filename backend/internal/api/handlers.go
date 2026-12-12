@@ -40,6 +40,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/auth/me", auth.RequireAuth(s.handleMe))
+	mux.HandleFunc("PATCH /api/auth/me/preferences", auth.RequireAuth(s.handleUpdateMyPreferences))
 
 	// Writer & Admin personal LLM style config
 	writerOrAdmin := auth.RequireRoles(models.RoleWriter, models.RoleAdmin)
@@ -185,6 +186,21 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"user": auth.UserFromContext(r.Context())})
+}
+
+func (s *Server) handleUpdateMyPreferences(w http.ResponseWriter, r *http.Request) {
+	me := auth.UserFromContext(r.Context())
+	var in store.UpdateUserPreferencesInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	updated, err := s.Store.UpdateUserPreferences(me.ID, in)
+	if err != nil {
+		handleStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user": updated})
 }
 
 func (s *Server) handleGetMyWriterConfig(w http.ResponseWriter, r *http.Request) {
@@ -1106,18 +1122,26 @@ func (s *Server) handleDraftProse(w http.ResponseWriter, r *http.Request) {
 		CharacterStateOverrides: body.CharacterStateOverrides,
 		WriterConfig:            me.WriterConfig,
 	}
-	prose, err := s.Pipeline.DraftChapter(r.Context(), workID, body.SceneEntities, body.ChapterTitle, body.ScenePrompt, body.BeatOutline, body.ExistingProse, opts)
+	res, err := s.Pipeline.DraftChapter(r.Context(), workID, body.SceneEntities, body.ChapterTitle, body.ScenePrompt, body.BeatOutline, body.ExistingProse, opts)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	if body.ChapterID != "" {
-		_, _ = s.Store.UpdateChapter(workID, body.ChapterID, store.UpdateChapterInput{
-			Content:       &prose,
+		updateIn := store.UpdateChapterInput{
+			Content:       &res.Content,
 			SceneEntities: &body.SceneEntities,
-		})
+		}
+		if res.BeatOutline != nil {
+			updateIn.BeatOutline = res.BeatOutline
+		}
+		_, _ = s.Store.UpdateChapter(workID, body.ChapterID, updateIn)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"content": prose})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"content":      res.Content,
+		"beat_outline": res.BeatOutline,
+		"segments":     res.Segments,
+	})
 }
 
 func (s *Server) handleValidateProse(w http.ResponseWriter, r *http.Request) {

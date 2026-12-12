@@ -2,10 +2,12 @@ import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Shield, Trash2, UserPlus } from 'lucide-react';
 import { api } from '../api/client';
+import { usePreferences } from '../context/PreferencesContext';
 import type { Role } from '../types';
 
 export function AdminUsersPage() {
   const qc = useQueryClient();
+  const { t } = usePreferences();
   const { data, isLoading } = useQuery({
     queryKey: ['admin', 'users'],
     queryFn: api.listUsers,
@@ -50,16 +52,14 @@ export function AdminUsersPage() {
       <div className="border-b border-stone-200 pb-5">
         <div className="flex items-center gap-2 text-stone-900">
           <Shield className="h-6 w-6" />
-          <h1 className="font-serif text-3xl font-semibold">User Management</h1>
+          <h1 className="font-serif text-3xl font-semibold">{t('users.title')}</h1>
         </div>
-        <p className="mt-1 text-sm text-stone-600">
-          Provision reader, writer, or admin accounts. Self-registration is disabled.
-        </p>
+        <p className="mt-1 text-sm text-stone-600">{t('users.subtitle')}</p>
       </div>
 
       <form onSubmit={handleSubmit} className="rounded-2xl border border-stone-200 bg-white p-5 space-y-4">
         <h2 className="text-sm font-semibold text-stone-900 flex items-center gap-1.5">
-          <UserPlus className="h-4 w-4" /> Create Account
+          <UserPlus className="h-4 w-4" /> {t('users.createAccount')}
         </h2>
         <div className="grid gap-3 sm:grid-cols-4 text-xs">
           <div>
@@ -116,14 +116,14 @@ export function AdminUsersPage() {
             disabled={createMut.isPending}
             className="rounded-lg bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:bg-stone-800 cursor-pointer"
           >
-            {createMut.isPending ? 'Creating...' : 'Create User'}
+            {createMut.isPending ? t('common.creating') : t('users.createUser')}
           </button>
         </div>
       </form>
 
       <div className="rounded-2xl border border-stone-200 bg-white overflow-hidden">
         {isLoading ? (
-          <div className="p-6 text-sm text-stone-500">Loading users...</div>
+          <div className="p-6 text-sm text-stone-500">{t('common.loading')}</div>
         ) : (
           <table className="w-full text-left text-sm">
             <thead className="border-b border-stone-200 bg-stone-50 text-xs uppercase text-stone-500">
@@ -159,7 +159,7 @@ export function AdminUsersPage() {
                         u.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-stone-200 text-stone-600'
                       }`}
                     >
-                      {u.is_active ? 'Active' : 'Disabled'}
+                      {u.is_active ? t('users.active') : t('users.disabled')}
                     </button>
                   </td>
                   <td className="px-4 py-3 text-right">

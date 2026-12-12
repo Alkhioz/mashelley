@@ -92,7 +92,7 @@ func (m *SessionManager) LookupUser(r *http.Request) (*models.User, error) {
 	}
 
 	row := m.db.QueryRow(`
-		SELECT u.id, u.username, u.display_name, u.role, u.is_active, u.writer_config_json, u.created_at, u.updated_at, s.expires_at
+		SELECT u.id, u.username, u.display_name, u.role, u.is_active, u.writer_config_json, u.ui_language, u.ui_theme, u.created_at, u.updated_at, s.expires_at
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = ?
@@ -102,11 +102,17 @@ func (m *SessionManager) LookupUser(r *http.Request) (*models.User, error) {
 	var isActive int
 	var writerCfgRaw string
 	var expiresAtStr string
-	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &isActive, &writerCfgRaw, &u.CreatedAt, &u.UpdatedAt, &expiresAtStr); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &isActive, &writerCfgRaw, &u.UILanguage, &u.UITheme, &u.CreatedAt, &u.UpdatedAt, &expiresAtStr); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
 		return nil, err
+	}
+	if u.UILanguage == "" {
+		u.UILanguage = "en"
+	}
+	if u.UITheme == "" {
+		u.UITheme = "light"
 	}
 	if strings.TrimSpace(writerCfgRaw) != "" {
 		_ = json.Unmarshal([]byte(writerCfgRaw), &u.WriterConfig)

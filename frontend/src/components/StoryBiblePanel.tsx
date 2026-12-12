@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Calendar, Flame, Image, MapPin, Package, Plus, Search, Sparkles, Trash2, Users, Wand2 } from 'lucide-react';
 import { api } from '../api/client';
+import { usePreferences } from '../context/PreferencesContext';
 import { CoverGeneratorPanel } from './CoverGeneratorPanel';
 import { SeedGeneratorPanel } from './SeedGeneratorPanel';
 import { CharacterRPGStateEditor } from './CharacterRPGStateEditor';
@@ -29,6 +30,7 @@ type SubTab = 'characters' | 'objects' | 'locations' | 'lore' | 'events' | 'seed
 export function StoryBiblePanel({ workId }: { workId: string }) {
   const [tab, setTab] = useState<SubTab>('characters');
   const qc = useQueryClient();
+  const { t } = usePreferences();
 
   const { data: workData } = useQuery({
     queryKey: ['work', workId],
@@ -74,14 +76,14 @@ export function StoryBiblePanel({ workId }: { workId: string }) {
       <div className="flex flex-wrap gap-2 border-b border-stone-200 pb-3">
         {(
           [
-            { id: 'characters', label: `Characters (${characters.length})`, icon: Users },
-            { id: 'objects', label: `Objects (${objects.length})`, icon: Package },
-            { id: 'locations', label: `Locations (${locations.length})`, icon: MapPin },
-            { id: 'lore', label: `Mythology & Folklore (${loreEntries.length})`, icon: Flame },
-            { id: 'events', label: `Timeline (${events.length})`, icon: Calendar },
-            { id: 'seed', label: 'Seed Generator', icon: Wand2 },
-            { id: 'cover', label: 'Cover Art', icon: Image },
-            { id: 'memory', label: 'Memory Search', icon: Search },
+            { id: 'characters', label: `${t('bible.characters')} (${characters.length})`, icon: Users },
+            { id: 'objects', label: `${t('bible.objects')} (${objects.length})`, icon: Package },
+            { id: 'locations', label: `${t('bible.locations')} (${locations.length})`, icon: MapPin },
+            { id: 'lore', label: `${t('bible.lore')} (${loreEntries.length})`, icon: Flame },
+            { id: 'events', label: `${t('bible.events')} (${events.length})`, icon: Calendar },
+            { id: 'seed', label: t('bible.seed'), icon: Wand2 },
+            { id: 'cover', label: t('bible.cover'), icon: Image },
+            { id: 'memory', label: t('bible.memory'), icon: Search },
           ] as const
         ).map((item) => {
           const Icon = item.icon;

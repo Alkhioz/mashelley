@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { usePreferences } from '../context/PreferencesContext';
 import { MarkdownContent } from './MarkdownContent';
 import { CharacterRPGStateEditor } from './CharacterRPGStateEditor';
 import {
@@ -45,6 +46,7 @@ import type {
 export function DraftHarnessPanel({ workId }: { workId: string }) {
   const qc = useQueryClient();
   const { user } = useAuth();
+  const { t } = usePreferences();
 
   const { data: chaptersData } = useQuery({
     queryKey: ['chapters', workId],
@@ -77,7 +79,7 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
   const [chapterNumber, setChapterNumber] = useState(1);
   const [title, setTitle] = useState('');
   const [scenePrompt, setScenePrompt] = useState('');
-  const [targetWords, setTargetWords] = useState<number>(1800);
+  const [targetWords, setTargetWords] = useState<number>(2000);
   const [content, setContent] = useState('');
   const [sceneEntities, setSceneEntities] = useState<SceneEntities>({
     character_ids: [],
@@ -292,7 +294,14 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
     onSuccess: async (res) => {
       setErrorMsg('');
       setContent(res.content);
-      setStatusMsg('Prose draft generated using Novel Storyteller rules.');
+      if (res.beat_outline) {
+        setBeatOutline(res.beat_outline);
+      }
+      setStatusMsg(
+        res.segments && res.segments > 1
+          ? t('draft.draftedMultiSegment', { segments: res.segments })
+          : t('draft.draftedSingle'),
+      );
       await invalidateAll();
     },
     onError: (err) => setErrorMsg(err.message),
@@ -449,7 +458,7 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
           className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-stone-900 px-3 py-2 text-xs font-medium text-white hover:bg-stone-800 cursor-pointer"
         >
           <Plus className="h-3.5 w-3.5" />
-          New Draft Chapter
+          {t('draft.newDraft')}
         </button>
 
         <div className="space-y-2">
@@ -485,7 +494,7 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
       <div className="lg:col-span-9 space-y-6">
         {!selectedId ? (
           <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-12 text-center text-sm text-stone-500">
-            Select a chapter on the left or create a new draft to start writing with the deterministic harness.
+            {t('draft.selectOrCreate')}
           </div>
         ) : (
           <>
@@ -503,7 +512,7 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
                   <input
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Chapter title..."
+                    placeholder={t('draft.titlePlaceholder')}
                     className="flex-1 rounded-lg border border-stone-300 px-3 py-1.5 text-sm font-medium"
                   />
                 </div>
@@ -514,7 +523,7 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
                     className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
                   >
                     <Save className="h-3.5 w-3.5" />
-                    Save Draft
+                    {t('draft.saveDraft')}
                   </button>
                   <button
                     onClick={() => deleteMut.mutate(selectedId)}
@@ -528,19 +537,22 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
               {/* Deterministic Scene Entity Validation Pickers */}
               <div className="grid gap-4 md:grid-cols-3 text-xs">
                 <EntityChecklist
-                  title="Scene Characters"
+                  title={t('draft.sceneCharacters')}
+                  emptyText={t('draft.noneInBible')}
                   items={characters.map((c) => ({ id: c.id, label: `${c.name} (${c.status})` }))}
                   selected={sceneEntities.character_ids}
                   onToggle={(id) => toggleEntity('character_ids', id)}
                 />
                 <EntityChecklist
-                  title="Scene Objects"
+                  title={t('draft.sceneObjects')}
+                  emptyText={t('draft.noneInBible')}
                   items={objects.map((o) => ({ id: o.id, label: `${o.name} (${o.state})` }))}
                   selected={sceneEntities.object_ids}
                   onToggle={(id) => toggleEntity('object_ids', id)}
                 />
                 <EntityChecklist
-                  title="Scene Locations"
+                  title={t('draft.sceneLocations')}
+                  emptyText={t('draft.noneInBible')}
                   items={locations.map((l) => ({ id: l.id, label: l.name }))}
                   selected={sceneEntities.location_ids}
                   onToggle={(id) => toggleEntity('location_ids', id)}
@@ -550,20 +562,20 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                   <label className="text-xs font-medium text-stone-600">
-                    Scene Direction / Outline Prompt
+                    {t('draft.sceneDirection')}
                   </label>
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <label className="inline-flex items-center gap-1.5 text-stone-600">
-                      <span>Target Length:</span>
+                      <span>{t('draft.targetLength')}</span>
                       <select
                         value={targetWords}
                         onChange={(e) => setTargetWords(Number(e.target.value))}
                         className="rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-medium text-stone-800"
                       >
-                        <option value={1000}>~1,000 words (Short)</option>
-                        <option value={1800}>~1,800 words (Standard)</option>
-                        <option value={2800}>~2,800 words (Detailed)</option>
-                        <option value={4000}>~4,000 words (Long)</option>
+                        <option value={1200}>{t('draft.lenShort')}</option>
+                        <option value={2000}>{t('draft.lenWebNovel')}</option>
+                        <option value={3000}>{t('draft.lenDetailed')}</option>
+                        <option value={4000}>{t('draft.lenLong')}</option>
                       </select>
                     </label>
                   </div>
@@ -572,7 +584,7 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
                   rows={2}
                   value={scenePrompt}
                   onChange={(e) => setScenePrompt(e.target.value)}
-                  placeholder="Describe what happens in this scene, the tactical objective, and any physical constraints..."
+                  placeholder={t('draft.scenePromptPlaceholder')}
                   className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
                 />
               </div>
@@ -586,32 +598,32 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
                     className="inline-flex items-center gap-1.5 font-medium text-amber-900 hover:underline cursor-pointer"
                   >
                     <EyeOff className="h-3.5 w-3.5" />
-                    Hidden Truths Guarded: {activeHiddenTruths.length}
+                    {t('draft.hiddenTruthsGuarded', { count: activeHiddenTruths.length })}
                   </button>
                   <Link
                     to="/settings/writer"
                     className="inline-flex items-center gap-1.5 font-medium text-stone-700 hover:text-stone-900 hover:underline"
                   >
                     <Sliders className="h-3.5 w-3.5" />
-                    Writer Style: {hasWriterFlavor ? 'Custom Flavor Active' : 'Default'}
+                    {t('draft.writerStyle')} {hasWriterFlavor ? t('draft.writerStyleCustom') : t('draft.writerStyleDefault')}
                   </Link>
                 </div>
                 <span className="text-[11px] text-stone-500">
                   {modifiedCharIds.length > 0
-                    ? `${modifiedCharIds.length} character(s) using IndexedDB draft RPG state`
-                    : 'Using persisted DB character states'}
+                    ? t('draft.usingDraftRPG', { count: modifiedCharIds.length })
+                    : t('draft.usingPersistedRPG')}
                 </span>
               </div>
 
               {truthsPreviewOpen && activeHiddenTruths.length > 0 && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3 text-xs space-y-1.5">
                   <div className="font-semibold text-amber-950">
-                    Active Hidden Truths (Kept secret from audience unless directed)
+                    {t('draft.hiddenTruthsGuarded', { count: activeHiddenTruths.length })}
                   </div>
-                  {activeHiddenTruths.map((t) => (
-                    <div key={t.id} className="text-amber-900">
-                      • <span className="font-medium">{t.title}</span>
-                      {t.foreshadowing_hints ? ` — Hint: ${t.foreshadowing_hints}` : ''}
+                  {activeHiddenTruths.map((tItem) => (
+                    <div key={tItem.id} className="text-amber-900">
+                      • <span className="font-medium">{tItem.title}</span>
+                      {tItem.foreshadowing_hints ? ` — Hint: ${tItem.foreshadowing_hints}` : ''}
                     </div>
                   ))}
                 </div>
@@ -627,15 +639,15 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
                   <span className="inline-flex items-center gap-2">
                     {rpgPanelOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                     <Activity className="h-3.5 w-3.5 text-amber-700" />
-                    In-Progress Character RPG State (Local Draft Copy in IndexedDB)
+                    {t('draft.rpgHeader')}
                     {modifiedCharIds.length > 0 && (
                       <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
-                        {modifiedCharIds.length} modified
+                        {modifiedCharIds.length}
                       </span>
                     )}
                   </span>
                   <span className="text-[11px] font-normal text-stone-500">
-                    Sent to Draft, Validate &amp; Critique without altering DB until publish
+                    {t('draft.rpgSubtext')}
                   </span>
                 </button>
 
@@ -648,7 +660,7 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
                           checked={showAllRpgChars}
                           onChange={(e) => setShowAllRpgChars(e.target.checked)}
                         />
-                        Show all characters ({characters.length}) instead of scene characters only
+                        {t('draft.rpgShowAll', { count: characters.length })}
                       </label>
                       {modifiedCharIds.length > 0 && (
                         <button
@@ -657,14 +669,14 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
                           className="inline-flex items-center gap-1 rounded-lg border border-stone-300 px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100 cursor-pointer"
                         >
                           <RotateCcw className="h-3 w-3" />
-                          Reset All to DB
+                          {t('draft.rpgResetAll')}
                         </button>
                       )}
                     </div>
 
                     {rpgCharsToDisplay.length === 0 ? (
                       <div className="rounded-lg border border-dashed border-stone-200 p-4 text-center text-xs text-stone-500">
-                        Select characters in &ldquo;Scene Characters&rdquo; above (or check &ldquo;Show all characters&rdquo;) to track in-progress injuries, buffs, possessions, or knowledge while drafting.
+                        {t('draft.rpgEmpty')}
                       </div>
                     ) : (
                       <div className="space-y-3">
@@ -720,7 +732,7 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
                                   className="inline-flex items-center gap-1 text-xs text-stone-600 hover:text-stone-900 cursor-pointer"
                                 >
                                   <RotateCcw className="h-3 w-3" />
-                                  Reset to DB
+                                  {t('draft.rpgResetOne')}
                                 </button>
                               )}
                             </div>
@@ -747,7 +759,7 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-stone-50 px-3 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-100 disabled:opacity-50 cursor-pointer"
                 >
                   <ClipboardList className="h-3.5 w-3.5" />
-                  {planBeatMut.isPending ? 'Planning...' : '1. Plan Beat (JSON)'}
+                  {planBeatMut.isPending ? t('draft.planning') : t('draft.planBeat')}
                 </button>
                 <button
                   onClick={() => draftMut.mutate()}
@@ -755,7 +767,7 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
                   className="inline-flex items-center gap-1.5 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-50 cursor-pointer"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  {draftMut.isPending ? 'Drafting...' : '2. Draft Prose'}
+                  {draftMut.isPending ? t('draft.drafting') : t('draft.draftProse')}
                 </button>
                 <button
                   onClick={() => validateMut.mutate(true)}
@@ -763,7 +775,7 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
                 >
                   <ShieldCheck className="h-3.5 w-3.5" />
-                  {validateMut.isPending ? 'Validating...' : '3. Validate (Det + LLM)'}
+                  {validateMut.isPending ? t('draft.validating') : t('draft.validateFull')}
                 </button>
                 <button
                   onClick={() => validateMut.mutate(false)}
@@ -771,7 +783,7 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-50 cursor-pointer"
                 >
                   <ListChecks className="h-3.5 w-3.5" />
-                  Deterministic Check Only
+                  {t('draft.validateDet')}
                 </button>
                 <button
                   onClick={() => critiqueMut.mutate()}
@@ -779,7 +791,7 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-50 cursor-pointer"
                 >
                   <MessageSquareWarning className="h-3.5 w-3.5" />
-                  {critiqueMut.isPending ? 'Critiquing...' : 'Critique'}
+                  {critiqueMut.isPending ? t('draft.critiquing') : t('draft.critique')}
                 </button>
                 <button
                   onClick={() => summarizeMut.mutate()}
@@ -787,7 +799,7 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-50 cursor-pointer"
                 >
                   <FileText className="h-3.5 w-3.5" />
-                  {summarizeMut.isPending ? 'Summarizing...' : '4. Summarize & Extract Canon'}
+                  {summarizeMut.isPending ? t('draft.summarizing') : t('draft.summarize')}
                 </button>
               </div>
 
@@ -838,17 +850,17 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
             <div className="rounded-2xl border border-stone-200 bg-white p-5 space-y-2">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-                  Chapter Prose
+                  {t('draft.proseHeader')}
                 </label>
                 <span className="text-xs text-stone-400">
-                  {content.trim() ? content.trim().split(/\s+/).length : 0} words
+                  {content.trim() ? content.trim().split(/\s+/).length : 0} {t('common.words')}
                 </span>
               </div>
               <textarea
                 rows={16}
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
-                placeholder="Write or generate chapter prose here..."
+                placeholder={t('draft.prosePlaceholder')}
                 className="w-full rounded-xl border border-stone-200 bg-[#faf8f5] p-4 font-serif text-base leading-7 text-stone-900 focus:border-stone-900 focus:bg-white focus:outline-none"
               />
             </div>
@@ -857,7 +869,7 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
             {critique && (
               <div className="rounded-2xl border border-stone-200 bg-white p-5 space-y-3">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-                  Candid Peer Editor Critique
+                  {t('draft.critiqueHeader')}
                 </h3>
                 <MarkdownContent content={critique} />
               </div>
@@ -868,7 +880,7 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
               <div className="rounded-2xl border border-stone-200 bg-white p-5 space-y-4">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-                    Deterministic & Continuity Validation Report
+                    {t('draft.validationHeader')}
                   </h3>
                   <span
                     className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
@@ -937,18 +949,18 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
             {/* Summary, Proposed Canon Updates & Approval */}
             <div className="rounded-2xl border border-stone-200 bg-white p-5 space-y-4">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-                Chapter Summary & Approval to Index
+                {t('draft.summaryApprovalHeader')}
               </h3>
 
               <div>
                 <label className="block text-xs font-medium text-stone-600 mb-1">
-                  Canon Summary (used as memory for future chapters)
+                  {t('draft.canonSummaryLabel')}
                 </label>
                 <textarea
                   rows={3}
                   value={summary}
                   onChange={(e) => setSummary(e.target.value)}
-                  placeholder="Run 'Summarize & Extract Canon' or write a concise summary..."
+                  placeholder={t('draft.canonSummaryPlaceholder')}
                   className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
                 />
               </div>
@@ -1055,7 +1067,7 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-4">
                 <div className="text-xs text-stone-500">
-                  Status:{' '}
+                  {t('draft.statusLabel')}{' '}
                   <span className="font-semibold uppercase text-stone-800">{selectedChapter?.status || 'draft'}</span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1065,7 +1077,7 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
                       disabled={unpublishMut.isPending}
                       className="rounded-lg border border-stone-300 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-100 cursor-pointer"
                     >
-                      Revert to Draft
+                      {t('draft.revertToDraft')}
                     </button>
                   )}
                   <button
@@ -1074,7 +1086,7 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
                     className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
                   >
                     <CheckCircle2 className="h-4 w-4" />
-                    {approveMut.isPending ? 'Approving...' : 'Approve & Publish to Index'}
+                    {approveMut.isPending ? t('draft.approving') : t('draft.approvePublish')}
                   </button>
                 </div>
               </div>
@@ -1088,11 +1100,13 @@ export function DraftHarnessPanel({ workId }: { workId: string }) {
 
 function EntityChecklist({
   title,
+  emptyText,
   items,
   selected,
   onToggle,
 }: {
   title: string;
+  emptyText: string;
   items: { id: string; label: string }[];
   selected: string[];
   onToggle: (id: string) => void;
@@ -1101,7 +1115,7 @@ function EntityChecklist({
     <div className="rounded-xl border border-stone-200 p-3">
       <div className="font-semibold text-stone-700 mb-2">{title}</div>
       {items.length === 0 ? (
-        <div className="text-stone-400 italic">None in Story Bible yet</div>
+        <div className="text-stone-400 italic">{emptyText}</div>
       ) : (
         <div className="space-y-1 max-h-32 overflow-y-auto">
           {items.map((it) => (

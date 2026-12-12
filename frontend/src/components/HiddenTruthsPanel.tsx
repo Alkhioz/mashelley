@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Eye, EyeOff, Lock, Plus, Trash2, Unlock } from 'lucide-react';
 import { api } from '../api/client';
+import { usePreferences } from '../context/PreferencesContext';
 import type { HiddenTruth } from '../types';
 
 export function HiddenTruthsPanel({ workId }: { workId: string }) {
   const qc = useQueryClient();
+  const { t } = usePreferences();
   const { data: truthsData, isLoading } = useQuery({
     queryKey: ['truths', workId],
     queryFn: () => api.listTruths(workId),
@@ -126,21 +128,17 @@ export function HiddenTruthsPanel({ workId }: { workId: string }) {
             <EyeOff className="h-4 w-4" />
           </span>
           <div>
-            <h2 className="font-serif text-lg font-semibold text-stone-900">Hidden Truths &amp; Author Canon</h2>
-            <p className="text-xs text-stone-600">
-              Author-only secrets the AI writer knows for causal consistency and subtle foreshadowing, but must{' '}
-              <span className="font-semibold text-stone-800">never reveal to the audience</span> while status is{' '}
-              <span className="font-mono">hidden</span> unless your scene direction explicitly asks for a reveal.
-            </p>
+            <h2 className="font-serif text-lg font-semibold text-stone-900">{t('truths.title')}</h2>
+            <p className="text-xs text-stone-600">{t('truths.subtitle')}</p>
           </div>
         </div>
 
         <div className="inline-flex rounded-lg border border-stone-200 bg-stone-50 p-1 text-xs shrink-0">
           {(
             [
-              { id: 'all', label: `All (${truths.length})` },
-              { id: 'hidden', label: `Hidden (${hiddenCount})` },
-              { id: 'discovered', label: `Discovered (${discoveredCount})` },
+              { id: 'all', label: `${t('common.all')} (${truths.length})` },
+              { id: 'hidden', label: `${t('truths.hidden')} (${hiddenCount})` },
+              { id: 'discovered', label: `${t('truths.discovered')} (${discoveredCount})` },
             ] as const
           ).map((f) => (
             <button
@@ -165,14 +163,14 @@ export function HiddenTruthsPanel({ workId }: { workId: string }) {
             className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
-            New Hidden Truth
+            {t('truths.new')}
           </button>
 
           {isLoading ? (
-            <div className="text-xs text-stone-500 py-4 text-center">Loading hidden truths...</div>
+            <div className="text-xs text-stone-500 py-4 text-center">{t('common.loading')}</div>
           ) : filteredTruths.length === 0 ? (
             <div className="rounded-xl border border-stone-200 bg-white p-6 text-center text-xs text-stone-500">
-              No truths in this view yet.
+              {t('truths.empty')}
             </div>
           ) : (
             <div className="space-y-2 max-h-[600px] overflow-y-auto pr-1">
@@ -242,7 +240,7 @@ export function HiddenTruthsPanel({ workId }: { workId: string }) {
         >
           <div className="flex items-center justify-between border-b border-stone-100 pb-3">
             <h3 className="font-serif text-lg font-semibold text-stone-900">
-              {selectedId ? `Edit Truth: ${title}` : 'Create Hidden Truth'}
+              {selectedId ? `${t('truths.edit')}: ${title}` : t('truths.create')}
             </h3>
             {selectedId && (
               <button

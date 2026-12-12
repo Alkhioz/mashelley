@@ -32,8 +32,8 @@ func TestOpenRouterAttributionHeaders(t *testing.T) {
 		if _, err := c.ChatCompletion(context.Background(), mc, []ChatMessage{{Role: "user", Content: "hi"}}); err != nil {
 			t.Fatalf("ChatCompletion failed: %v", err)
 		}
-		if gotReferer != "http://localhost:8080" {
-			t.Errorf("ChatCompletion HTTP-Referer = %q, want %q", gotReferer, "http://localhost:8080")
+		if gotReferer != "https://mashelley.app" {
+			t.Errorf("ChatCompletion HTTP-Referer = %q, want %q", gotReferer, "https://mashelley.app")
 		}
 		if gotOpenRouterTitle != "Mashelley" {
 			t.Errorf("ChatCompletion X-OpenRouter-Title = %q, want %q", gotOpenRouterTitle, "Mashelley")
@@ -46,8 +46,8 @@ func TestOpenRouterAttributionHeaders(t *testing.T) {
 		if _, err := c.Embed(context.Background(), mc, "hello"); err != nil {
 			t.Fatalf("Embed failed: %v", err)
 		}
-		if gotReferer != "http://localhost:8080" {
-			t.Errorf("Embed HTTP-Referer = %q, want %q", gotReferer, "http://localhost:8080")
+		if gotReferer != "https://mashelley.app" {
+			t.Errorf("Embed HTTP-Referer = %q, want %q", gotReferer, "https://mashelley.app")
 		}
 		if gotOpenRouterTitle != "Mashelley" {
 			t.Errorf("Embed X-OpenRouter-Title = %q, want %q", gotOpenRouterTitle, "Mashelley")

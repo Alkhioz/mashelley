@@ -83,19 +83,88 @@ func (p *Pipeline) PlanBeat(ctx context.Context, workID string, scene models.Sce
 	return &outline, nil
 }
 
-func (p *Pipeline) DraftChapter(ctx context.Context, workID string, scene models.SceneEntities, chapterTitle, scenePrompt string, beat *models.BeatOutline, existingProse string, opts HarnessOptions) (string, error) {
+func (p *Pipeline) DraftChapter(ctx context.Context, workID string, scene models.SceneEntities, chapterTitle, scenePrompt string, beat *models.BeatOutline, existingProse string, opts HarnessOptions) (*models.DraftChapterResult, error) {
+	targetWords := opts.TargetWords
+	if targetWords <= 0 {
+		targetWords = 2000
+	}
+
 	bible, err := p.Store.AssembleWorkContext(workID, scene)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	bible.Characters, bible.OverriddenCharacterIDs = ApplyCharacterStateOverrides(bible.Characters, opts.CharacterStateOverrides)
 	mc, err := p.Store.GetModelConfig(models.ModelRoleProseDrafter)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	memories := p.retrieveMemories(ctx, workID, chapterTitle+" "+scenePrompt)
-	msgs := BuildProseDrafterMessages(bible, memories, chapterTitle, scenePrompt, beat, existingProse, opts.TargetWords, opts.WriterConfig)
-	return p.Client.ChatCompletion(ctx, *mc, msgs)
+
+	// Revising or continuing an existing draft runs as a single grounded pass.
+	if strings.TrimSpace(existingProse) != "" {
+		msgs := BuildProseDrafterMessages(bible, memories, chapterTitle, scenePrompt, beat, existingProse, targetWords, opts.WriterConfig)
+		prose, err := p.Client.ChatCompletion(ctx, *mc, msgs)
+		if err != nil {
+			return nil, err
+		}
+		return &models.DraftChapterResult{
+			Content:     prose,
+			BeatOutline: beat,
+			Segments:    1,
+		}, nil
+	}
+
+	// Auto-plan a grounded beat outline when drafting from scratch so multi-segment expansion stays anchored to canon.
+	activeBeat := beat
+	if activeBeat == nil || len(activeBeat.Beats) == 0 {
+		planned, err := p.PlanBeat(ctx, workID, scene, chapterTitle, scenePrompt, opts)
+		if err != nil {
+			return nil, fmt.Errorf("auto-plan beats before drafting: %w", err)
+		}
+		activeBeat = planned
+	}
+
+	segments := SplitBeatSegments(activeBeat.Beats, targetWords)
+	if len(segments) <= 1 {
+		msgs := BuildProseDrafterMessages(bible, memories, chapterTitle, scenePrompt, activeBeat, "", targetWords, opts.WriterConfig)
+		prose, err := p.Client.ChatCompletion(ctx, *mc, msgs)
+		if err != nil {
+			return nil, err
+		}
+		return &models.DraftChapterResult{
+			Content:     prose,
+			BeatOutline: activeBeat,
+			Segments:    1,
+		}, nil
+	}
+
+	segTargetWords := targetWords / len(segments)
+	if segTargetWords < 500 {
+		segTargetWords = 500
+	}
+
+	parts := make([]string, 0, len(segments))
+	for i, segBeats := range segments {
+		priorTail := TailWords(strings.Join(parts, "\n\n"), 600)
+		msgs := BuildProseSegmentMessages(
+			bible, memories, chapterTitle, scenePrompt,
+			activeBeat, segBeats, i+1, len(segments), priorTail, segTargetWords, opts.WriterConfig,
+		)
+		chunk, err := p.Client.ChatCompletion(ctx, *mc, msgs)
+		if err != nil {
+			return nil, fmt.Errorf("draft segment %d/%d: %w", i+1, len(segments), err)
+		}
+		trimmed := strings.TrimSpace(chunk)
+		if trimmed != "" {
+			parts = append(parts, trimmed)
+		}
+	}
+
+	return &models.DraftChapterResult{
+		Content:     strings.Join(parts, "\n\n"),
+		BeatOutline: activeBeat,
+		Segments:    len(segments),
+	}, nil
 }
 
 func (p *Pipeline) ValidateChapter(ctx context.Context, workID string, scene models.SceneEntities, prose string, useLLM bool, opts HarnessOptions) (*models.ValidationReport, error) {

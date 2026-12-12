@@ -3,10 +3,12 @@ import { Link, useParams } from '@tanstack/react-router';
 import { ArrowLeft, BookOpen, ChevronRight, EyeOff, Globe, Sparkles, Tag } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { usePreferences } from '../context/PreferencesContext';
 
 export function WorkIndexPage() {
   const { workId } = useParams({ from: '/works/$workId' });
   const { user } = useAuth();
+  const { t } = usePreferences();
 
   const { data: workData, isLoading: workLoading } = useQuery({
     queryKey: ['work', workId],
@@ -19,12 +21,12 @@ export function WorkIndexPage() {
   });
 
   if (workLoading) {
-    return <div className="mx-auto max-w-4xl px-4 py-12 text-sm text-stone-500">Loading work...</div>;
+    return <div className="mx-auto max-w-4xl px-4 py-12 text-sm text-stone-500">{t('workIndex.loading')}</div>;
   }
 
   const work = workData?.work;
   if (!work) {
-    return <div className="mx-auto max-w-4xl px-4 py-12 text-sm text-stone-600">Work not found.</div>;
+    return <div className="mx-auto max-w-4xl px-4 py-12 text-sm text-stone-600">{t('workIndex.notFound')}</div>;
   }
 
   const canEditWork = Boolean(user && (user.role === 'admin' || work.author_id === user.id));
@@ -37,19 +39,19 @@ export function WorkIndexPage() {
       <div className="mb-6 flex items-center justify-between">
         <Link to="/" className="inline-flex items-center gap-1.5 text-sm text-stone-600 hover:text-stone-900">
           <ArrowLeft className="h-4 w-4" />
-          All Works
+          {t('workIndex.allWorks')}
         </Link>
 
         {canEditWork && (
           <Link
             to="/works/$workId/studio"
             params={{ workId: work.id }}
-            className="inline-flex items-center gap-2 rounded-lg bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800 transition"
+            className="inline-flex items-center gap-2 rounded-lg bg-stone-900 px-4 py-2 text-sm font-medium text-white dark:text-[#1c1917] hover:bg-stone-800 transition"
           >
             <Sparkles className="h-4 w-4" />
-            Open Storyteller Studio
+            {t('workIndex.openStudio')}
             {draftCount > 0 && (
-              <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-xs text-amber-200">
+              <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-xs text-amber-200 dark:bg-stone-900/15 dark:text-[#1c1917]">
                 {draftCount} draft{draftCount === 1 ? '' : 's'}
               </span>
             )}
@@ -128,18 +130,18 @@ export function WorkIndexPage() {
 
       <section>
         <div className="flex items-center justify-between mb-4">
-          <h2 className="font-serif text-2xl font-semibold text-stone-900">Table of Contents</h2>
+          <h2 className="font-serif text-2xl font-semibold text-stone-900">{t('workIndex.chapters')}</h2>
           <span className="text-xs text-stone-500">
-            {approvedChapters.length} published chapter{approvedChapters.length === 1 ? '' : 's'}
+            {approvedChapters.length}
           </span>
         </div>
 
         {chaptersLoading ? (
-          <div className="text-sm text-stone-500">Loading index...</div>
+          <div className="text-sm text-stone-500">{t('common.loading')}</div>
         ) : approvedChapters.length === 0 ? (
           <div className="rounded-xl border border-dashed border-stone-300 bg-white/60 p-10 text-center">
             <BookOpen className="mx-auto h-8 w-8 text-stone-400" />
-            <p className="mt-2 text-sm text-stone-600">No chapters have been approved for the index yet.</p>
+            <p className="mt-2 text-sm text-stone-600">{t('workIndex.noApprovedChapters')}</p>
           </div>
         ) : (
           <div className="divide-y divide-stone-200 rounded-xl border border-stone-200 bg-white overflow-hidden">

@@ -90,7 +90,7 @@ func (c *Client) resolveAuth(mc models.ModelConfig) (baseURL, apiKey string, err
 func (c *Client) setCommonHeaders(req *http.Request, apiKey string) {
 	referer := strings.TrimSpace(c.cfg.AppPublicURL)
 	if referer == "" {
-		referer = "http://localhost:8080"
+		referer = "https://mashelley.app"
 	}
 	title := strings.TrimSpace(c.cfg.AppTitle)
 	if title == "" {

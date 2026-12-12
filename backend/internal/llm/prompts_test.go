@@ -145,3 +145,52 @@ func TestApplyCharacterStateOverridesAndPromptFormatting(t *testing.T) {
 		t.Errorf("validator missing hidden_truth category instruction")
 	}
 }
+
+func TestSplitBeatSegmentsTailWordsAndSegmentMessages(t *testing.T) {
+	beats := make([]models.BeatItem, 6)
+	for i := range beats {
+		beats[i] = models.BeatItem{Order: i + 1, FocusActor: "Elena", Action: "Step"}
+	}
+
+	if got := SplitBeatSegments(beats, 1200); len(got) != 2 || len(got[0]) != 3 || len(got[1]) != 3 {
+		t.Fatalf("1200 words expected 2 segments of 3 beats, got %d segments", len(got))
+	}
+	if got := SplitBeatSegments(beats, 2000); len(got) != 3 || len(got[0]) != 2 || len(got[1]) != 2 || len(got[2]) != 2 {
+		t.Fatalf("2000 words expected 3 segments of 2 beats, got %d segments", len(got))
+	}
+	if got := SplitBeatSegments(beats, 3000); len(got) != 4 {
+		t.Fatalf("3000 words expected 4 segments, got %d", len(got))
+	}
+
+	words := make([]string, 800)
+	for i := range words {
+		words[i] = "word"
+	}
+	words[799] = "finalword"
+	tail := TailWords(strings.Join(words, " "), 600)
+	if len(strings.Fields(tail)) != 600 || !strings.HasSuffix(tail, "finalword") {
+		t.Fatalf("expected 600 trailing words ending with finalword, got %d words", len(strings.Fields(tail)))
+	}
+
+	ctx := &models.WorkBibleContext{
+		Work: models.Work{ID: "w1", Title: "Fog Wharf", Language: "en"},
+	}
+	fullBeat := &models.BeatOutline{SceneGoal: "Inspect the pier", SettingNotes: "Wet planks", Beats: beats}
+	msgs := BuildProseSegmentMessages(ctx, nil, "Wet Pier", "Inspect the pier", fullBeat, beats[2:4], 2, 3, "Earlier prose tail here.", 650, models.WriterLLMConfig{})
+	if !strings.Contains(msgs[0].Content, "SEGMENT 2 of 3") ||
+		!strings.Contains(msgs[0].Content, "ANTI-HALLUCINATION GROUNDING RULES") ||
+		!strings.Contains(msgs[0].Content, "ENGLISH DIALOGUE & PUNCTUATION") ||
+		!strings.Contains(msgs[1].Content, "PRIOR PROSE TAIL") ||
+		!strings.Contains(msgs[1].Content, "Earlier prose tail here.") {
+		t.Fatalf("segment prompt missing expected segment boundaries, anti-hallucination rules, english dialogue rules, or prior prose tail")
+	}
+
+	esCtx := &models.WorkBibleContext{
+		Work: models.Work{ID: "w2", Title: "Muelle", Language: "es"},
+	}
+	esMsgs := BuildProseSegmentMessages(esCtx, nil, "Muelle", "Inspección", fullBeat, beats[0:2], 1, 2, "", 650, models.WriterLLMConfig{})
+	if !strings.Contains(esMsgs[0].Content, "Latin American editorial raya (—)") ||
+		strings.Contains(esMsgs[0].Content, "ENGLISH DIALOGUE & PUNCTUATION") {
+		t.Fatalf("spanish segment prompt did not isolate editorial raya rules properly")
+	}
+}

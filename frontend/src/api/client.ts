@@ -22,6 +22,8 @@ import type {
   StoryEvent,
   StoryLocation,
   StoryObject,
+  UILanguage,
+  UITheme,
   User,
   ValidationReport,
   Work,
@@ -76,6 +78,11 @@ export const api = {
       body: JSON.stringify({ username, password }),
     }),
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  updateMyPreferences: (payload: { ui_language?: UILanguage; ui_theme?: UITheme }) =>
+    request<{ user: User }>('/api/auth/me/preferences', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
   getMyWriterConfig: () => request<{ writer_config: WriterLLMConfig }>('/api/auth/me/writer-config'),
   updateMyWriterConfig: (payload: WriterLLMConfig) =>
     request<{ user: User; writer_config: WriterLLMConfig; safety_check: WriterConfigSafetyResult }>(
@@ -289,10 +296,13 @@ export const api = {
       character_state_overrides?: Record<string, CharacterRPGState>;
     },
   ) =>
-    request<{ content: string }>(`/api/works/${workId}/llm/draft`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    request<{ content: string; beat_outline?: BeatOutline | null; segments?: number }>(
+      `/api/works/${workId}/llm/draft`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
 
   validateProse: (
     workId: string,

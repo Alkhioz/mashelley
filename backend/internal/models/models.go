@@ -49,6 +49,8 @@ type User struct {
 	Role         Role            `json:"role"`
 	IsActive     bool            `json:"is_active"`
 	WriterConfig WriterLLMConfig `json:"writer_config"`
+	UILanguage   string          `json:"ui_language"`
+	UITheme      string          `json:"ui_theme"`
 	CreatedAt    string          `json:"created_at"`
 	UpdatedAt    string          `json:"updated_at"`
 }
@@ -262,6 +264,12 @@ type BeatOutline struct {
 	SettingNotes        string     `json:"setting_notes"`
 	Beats               []BeatItem `json:"beats"`
 	ContinuityReminders []string   `json:"continuity_reminders"`
+}
+
+type DraftChapterResult struct {
+	Content     string       `json:"content"`
+	BeatOutline *BeatOutline `json:"beat_outline,omitempty"`
+	Segments    int          `json:"segments"`
 }
 
 type EntityValidation struct {

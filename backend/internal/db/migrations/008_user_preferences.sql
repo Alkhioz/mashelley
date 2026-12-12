@@ -1,0 +1,2 @@
+ALTER TABLE users ADD COLUMN ui_language TEXT NOT NULL DEFAULT 'en';
+ALTER TABLE users ADD COLUMN ui_theme TEXT NOT NULL DEFAULT 'light';

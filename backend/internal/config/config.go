@@ -56,10 +56,13 @@ func Load() Config {
 
 	appPublicURL := strings.TrimSpace(os.Getenv("APP_PUBLIC_URL"))
 	if appPublicURL == "" {
-		appPublicURL = "http://localhost:8080"
+		appPublicURL = "https://mashelley.app"
 	}
 
-	appTitle := strings.TrimSpace(os.Getenv("OPENROUTER_APP_TITLE"))
+	appTitle := strings.TrimSpace(os.Getenv("APP_TITLE"))
+	if appTitle == "" {
+		appTitle = strings.TrimSpace(os.Getenv("OPENROUTER_APP_TITLE"))
+	}
 	if appTitle == "" {
 		appTitle = "Mashelley"
 	}

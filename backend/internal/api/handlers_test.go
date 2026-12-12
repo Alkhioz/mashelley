@@ -341,8 +341,8 @@ func TestBibleAssistantRoleAndAutofill(t *testing.T) {
 
 	// Mock LLM server returning JSON depending on prompt/request
 	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-OpenRouter-Title") != "Mashelley" || r.Header.Get("HTTP-Referer") == "" {
-			t.Errorf("missing attribution headers: referer=%q title=%q", r.Header.Get("HTTP-Referer"), r.Header.Get("X-OpenRouter-Title"))
+		if r.Header.Get("X-OpenRouter-Title") != "Mashelley" || r.Header.Get("X-Title") != "Mashelley" || r.Header.Get("HTTP-Referer") == "" {
+			t.Errorf("missing attribution headers: referer=%q openrouter=%q xtitle=%q", r.Header.Get("HTTP-Referer"), r.Header.Get("X-OpenRouter-Title"), r.Header.Get("X-Title"))
 		}
 		var reqBody struct {
 			Modalities []string `json:"modalities"`
@@ -799,6 +799,31 @@ func TestRPGRelationshipsTruthsAndWriterConfig(t *testing.T) {
 			return
 		}
 
+		if strings.Contains(sys, "beat planner") {
+			beats := make([]map[string]any, 6)
+			for i := range beats {
+				beats[i] = map[string]any{
+					"order":              i + 1,
+					"focus_actor":        "Elena",
+					"action":             "Elena inspects the wharf",
+					"dialogue_subtext":   "Guarded exchange",
+					"physical_mechanics": "Limps across wet timber",
+					"entities_used":      []string{"Elena", "Mateo"},
+				}
+			}
+			b, _ := json.Marshal(map[string]any{
+				"scene_goal":           "Confront Mateo",
+				"setting_notes":        "Foggy wharf",
+				"beats":                beats,
+				"continuity_reminders": []string{"Keep sprained ankle consistent"},
+			})
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{"message": map[string]any{"content": string(b)}}},
+			})
+			return
+		}
+
 		if strings.Contains(sys, "continuity auditor") {
 			payload := map[string]any{
 				"overall_pass":       true,
@@ -822,7 +847,7 @@ func TestRPGRelationshipsTruthsAndWriterConfig(t *testing.T) {
 	}))
 	defer mockLLM.Close()
 
-	for _, role := range []string{"prompt_guard", "validator", "prose_drafter"} {
+	for _, role := range []string{"prompt_guard", "validator", "beat_planner", "prose_drafter"} {
 		if rr := doReq(t, h, http.MethodPut, "/api/llm/models/"+role, map[string]any{
 			"provider_url":     mockLLM.URL,
 			"model_id":         "mock/model",
@@ -1025,13 +1050,13 @@ func TestRPGRelationshipsTruthsAndWriterConfig(t *testing.T) {
 		}
 	}
 
-	// Draft prose verifies target_words and writer_config
+	// Draft prose verifies multi-segment grounded drafting, target_words, and writer_config
 	capturedPrompts = nil
 	rrDraft := doReq(t, h, http.MethodPost, "/api/works/"+workID+"/llm/draft", map[string]any{
 		"chapter_id":                chapResp.Chapter.ID,
 		"chapter_title":             "Wet Pier",
 		"scene_prompt":              "Elena confronts Mateo on the pier.",
-		"target_words":              2800,
+		"target_words":              2000,
 		"character_state_overrides": overridePayload,
 		"scene_entities": map[string]any{
 			"character_ids": []string{c1Resp.Character.ID, c2Resp.Character.ID},
@@ -1042,12 +1067,43 @@ func TestRPGRelationshipsTruthsAndWriterConfig(t *testing.T) {
 	if rrDraft.Code != http.StatusOK {
 		t.Fatalf("draft failed: %d %s", rrDraft.Code, rrDraft.Body.String())
 	}
+	var draftResp struct {
+		Content     string              `json:"content"`
+		BeatOutline *models.BeatOutline `json:"beat_outline"`
+		Segments    int                 `json:"segments"`
+	}
+	_ = json.Unmarshal(rrDraft.Body.Bytes(), &draftResp)
+	if draftResp.Segments != 3 || draftResp.BeatOutline == nil || len(draftResp.BeatOutline.Beats) != 6 {
+		t.Fatalf("expected 3 segments and auto-planned 6-beat outline, got segments=%d beat=%+v", draftResp.Segments, draftResp.BeatOutline)
+	}
 	if len(capturedPrompts) == 0 ||
-		!strings.Contains(capturedPrompts[0], "Target approximately 2800 words") ||
+		!strings.Contains(capturedPrompts[0], "2000 target words") ||
 		!strings.Contains(capturedPrompts[0], "Close third limited") ||
 		!strings.Contains(capturedPrompts[0], "Former partners") ||
 		!strings.Contains(capturedPrompts[0], "Secret Saboteur") {
 		t.Fatalf("draft prompt missing target_words, writer_config, relationship, or hidden truth context")
+	}
+
+	// User preferences (i18n + dark theme) work for reader & writer, reject invalid values
+	rrPref := doReq(t, h, http.MethodPatch, "/api/auth/me/preferences", map[string]any{
+		"ui_language": "es",
+		"ui_theme":    "dark",
+	}, readerCookies)
+	if rrPref.Code != http.StatusOK {
+		t.Fatalf("update preferences failed: %d %s", rrPref.Code, rrPref.Body.String())
+	}
+	rrReaderMe := doReq(t, h, http.MethodGet, "/api/auth/me", nil, readerCookies)
+	var readerMeResp struct {
+		User models.User `json:"user"`
+	}
+	_ = json.Unmarshal(rrReaderMe.Body.Bytes(), &readerMeResp)
+	if readerMeResp.User.UILanguage != "es" || readerMeResp.User.UITheme != "dark" {
+		t.Fatalf("expected es/dark persisted on /api/auth/me, got %q/%q", readerMeResp.User.UILanguage, readerMeResp.User.UITheme)
+	}
+	if rrBadPref := doReq(t, h, http.MethodPatch, "/api/auth/me/preferences", map[string]any{
+		"ui_language": "fr",
+	}, readerCookies); rrBadPref.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid ui_language, got %d", rrBadPref.Code)
 	}
 
 	// 4. Approve chapter commits RPG state to DB and marks hidden truth discovered when accepted

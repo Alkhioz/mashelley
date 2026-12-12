@@ -39,7 +39,7 @@ Write publication-grade novel prose. Eliminate AI slop by enforcing strict obser
 
 ## 6. Typography
 - Clean Prose: No markdown headers or bolding inside narrative prose.
-- Spanish Dialogue (es): Enforce Latin American editorial raya (—) rules (—texto —dijo verbo—. Texto), never straight quotes.`
+- Language-Specific Dialogue Punctuation: Follow the active work language strictly—standard double quotation marks ("...") for English works, and Latin American editorial raya (—) ONLY when the work language is Spanish (es).`
 
 // ApplyCharacterStateOverrides overlays in-progress RPG character states onto a slice of characters
 // without mutating the underlying slice. It returns the overlaid slice and the set of overridden character IDs.
@@ -370,7 +370,7 @@ func formatWriterConfigSection(cfg models.WriterLLMConfig) string {
 
 func BuildBeatPlannerMessages(ctx *models.WorkBibleContext, memories []models.MemorySearchResult, chapterTitle, scenePrompt string, targetWords int, writerCfg models.WriterLLMConfig) []ChatMessage {
 	if targetWords <= 0 {
-		targetWords = 1800
+		targetWords = 2000
 	}
 	beatRange := "7 to 9"
 	if targetWords <= 1200 {
@@ -380,11 +380,12 @@ func BuildBeatPlannerMessages(ctx *models.WorkBibleContext, memories []models.Me
 	}
 
 	system := fmt.Sprintf(`You are a structural fiction beat planner.
-Plan a concrete, physically grounded, full-length chapter beat outline (~%d target words) using ONLY the registered characters, objects, and locations in the deterministic Story Bible (unless the scene prompt explicitly introduces a background prop).
+Plan a concrete, physically grounded, full-length web novel chapter beat outline (~%d target words) using ONLY the registered characters, objects, and locations in the deterministic Story Bible (unless the scene prompt explicitly introduces a background prop).
 Respect character psychology, blind spots, RPG states/injuries, relationships, locations, and prior canon events.
 Plan %s sequential beats with real-time dramatic pacing:
 - Begin by grounding the characters in physical space and ongoing activity before any turning point.
 - Expand key encounters into multiple micro-beats (approach, friction/deflection, turning point, physical aftermath) instead of compressing scenes into montage summaries.
+- ANTI-HALLUCINATION GROUNDING: Never invent unregistered named characters, unestablished magic/lore rules, fabricated backstory, or off-bible plot twists to fill beats. Achieve depth strictly through concrete physical interaction, tactical dialogue friction, and registered entities.
 - Strictly protect all HIDDEN TRUTHS (status: hidden): never schedule an on-page reveal unless the user's Scene Direction explicitly instructs revealing that truth.%s
 Return STRICT JSON matching this exact schema:
 {
@@ -412,28 +413,36 @@ Return STRICT JSON matching this exact schema:
 	}
 }
 
-func BuildProseDrafterMessages(ctx *models.WorkBibleContext, memories []models.MemorySearchResult, chapterTitle, scenePrompt string, beat *models.BeatOutline, existingProse string, targetWords int, writerCfg models.WriterLLMConfig) []ChatMessage {
-	if targetWords <= 0 {
-		targetWords = 1800
-	}
-	minWords := (targetWords * 3) / 4
-
-	langInstruction := "Write the narrative prose in English."
-	if strings.EqualFold(ctx.Work.Language, "es") {
+func buildProseBaseSystem(language string, writerCfg models.WriterLLMConfig) string {
+	langInstruction := "Write the narrative prose in English.\n" +
+		"- ENGLISH DIALOGUE & PUNCTUATION: Always enclose spoken dialogue in standard English double quotation marks (\"...\"). NEVER use em-dashes (—) or Spanish dialogue dashes to introduce or attribute dialogue. Keep em-dashes (—) sparse even in narration—prefer commas, periods, or colons."
+	if strings.EqualFold(language, "es") {
 		langInstruction = "Write the narrative prose in Spanish. STRICTLY enforce Latin American editorial raya (—) dialogue rules: —texto —dijo verbo—. Texto. Never use straight quotes for dialogue."
 	}
 
-	system := NovelStorytellerRules + "\n\n## ADDITIONAL EXECUTION RULES\n" +
+	return NovelStorytellerRules + "\n\n## ADDITIONAL EXECUTION RULES\n" +
 		langInstruction + "\n" +
 		"- Maintain strict continuity with every character's profile, RPG state, injuries, possessions, knowledge, relationships, location, and prior canon events.\n" +
-		fmt.Sprintf("\n## LENGTH, DEPTH & ANTI-COMPRESSION RULES\n"+
-			"- Target approximately %d words (minimum %d words). NEVER write a brief 200-word summary, compressed montage, or skeletal outline.\n"+
-			"- Dramatize every beat in full real-time scene work (~200–350 words per beat): render concrete physical mechanics, spatial orientation, sensory environment, interrupted actions, silences, and multi-turn spoken dialogue with subtext.\n"+
-			"- Never skip past conversations or confrontations with summary statements like 'they argued for an hour' or 'she explained everything'; write the actual exchange on the page.\n", targetWords, minWords) +
+		"\n## ANTI-HALLUCINATION GROUNDING RULES\n" +
+		"- NEVER invent unregistered named characters, unestablished lore/magic rules, fabricated past events, or off-bible plot twists to pad word count.\n" +
+		"- Achieve full chapter length ONLY through real-time micro-dramatization of the assigned beats: full multi-turn spoken dialogue with interruptions and pauses, physical mechanics, spatial movement, and sensory details strictly grounded in the registered locations, objects, and characters.\n" +
 		"\n## HIDDEN TRUTH CONFIDENTIALITY\n" +
-		"- Any truth marked status: hidden in HIDDEN TRUTHS is author-only knowledge. NEVER reveal, explain, or spoil it to the audience, and NEVER let characters who are not listed in Known By act on or deduce it prematurely unless the Scene Direction explicitly instructs a reveal.\n" +
+		"- Any truth marked status: hidden in HIDDEN TRUTHS is author-only knowledge. NEVER reveal, explain, or spoil it to the audience, and NEVER let characters who are not listed in Known By act on or deduce it prematurely unless the Scene Direction explicitly instructs a reveal." +
 		formatWriterConfigSection(writerCfg) + "\n" +
-		"- Output ONLY the clean narrative prose of the chapter. No title header, no markdown formatting, no preamble, no closing commentary."
+		"- Output ONLY the clean narrative prose. No title header, no markdown formatting, no preamble, no closing commentary."
+}
+
+func BuildProseDrafterMessages(ctx *models.WorkBibleContext, memories []models.MemorySearchResult, chapterTitle, scenePrompt string, beat *models.BeatOutline, existingProse string, targetWords int, writerCfg models.WriterLLMConfig) []ChatMessage {
+	if targetWords <= 0 {
+		targetWords = 2000
+	}
+	minWords := (targetWords * 3) / 4
+
+	system := buildProseBaseSystem(ctx.Work.Language, writerCfg) +
+		fmt.Sprintf("\n\n## LENGTH, DEPTH & ANTI-COMPRESSION RULES\n"+
+			"- Target approximately %d words (minimum %d words). NEVER write a brief summary, compressed montage, or skeletal outline.\n"+
+			"- Dramatize every beat in full real-time scene work (~200–350 words per beat): render concrete physical mechanics, spatial orientation, sensory environment, interrupted actions, silences, and multi-turn spoken dialogue with subtext.\n"+
+			"- Never skip past conversations or confrontations with summary statements like 'they argued for an hour' or 'she explained everything'; write the actual exchange on the page.", targetWords, minWords)
 
 	var userB strings.Builder
 	userB.WriteString(formatStoryBiblePrompt(ctx, memories))
@@ -452,9 +461,127 @@ func BuildProseDrafterMessages(ctx *models.WorkBibleContext, memories []models.M
 	}
 }
 
+// SplitBeatSegments partitions a chapter's beats into balanced sequential segments
+// scaled to targetWords so each LLM call writes ~550-700 words without compressing or hallucinating.
+func SplitBeatSegments(beats []models.BeatItem, targetWords int) [][]models.BeatItem {
+	if len(beats) == 0 {
+		return nil
+	}
+	if targetWords <= 0 {
+		targetWords = 2000
+	}
+	segCount := 3
+	if targetWords <= 1300 {
+		segCount = 2
+	} else if targetWords > 2400 {
+		segCount = 4
+	}
+	if segCount > len(beats) {
+		segCount = len(beats)
+	}
+	if segCount <= 1 {
+		return [][]models.BeatItem{beats}
+	}
+
+	segments := make([][]models.BeatItem, 0, segCount)
+	base := len(beats) / segCount
+	rem := len(beats) % segCount
+	idx := 0
+	for i := 0; i < segCount; i++ {
+		size := base
+		if i < rem {
+			size++
+		}
+		segments = append(segments, beats[idx:idx+size])
+		idx += size
+	}
+	return segments
+}
+
+// TailWords returns up to the last maxWords whitespace-delimited words of text
+// for seamless continuity across multi-segment chapter drafting.
+func TailWords(text string, maxWords int) string {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" || maxWords <= 0 {
+		return ""
+	}
+	fields := strings.Fields(trimmed)
+	if len(fields) <= maxWords {
+		return trimmed
+	}
+	return strings.Join(fields[len(fields)-maxWords:], " ")
+}
+
+// BuildProseSegmentMessages constructs prompts for drafting one grounded segment of a beat outline.
+func BuildProseSegmentMessages(
+	ctx *models.WorkBibleContext,
+	memories []models.MemorySearchResult,
+	chapterTitle, scenePrompt string,
+	fullBeat *models.BeatOutline,
+	segmentBeats []models.BeatItem,
+	segIndex, totalSegments int,
+	priorProseTail string,
+	segmentTargetWords int,
+	writerCfg models.WriterLLMConfig,
+) []ChatMessage {
+	if segmentTargetWords <= 0 {
+		segmentTargetWords = 650
+	}
+	minWords := (segmentTargetWords * 3) / 4
+
+	var segRules string
+	if segIndex == 1 {
+		segRules = fmt.Sprintf(
+			"You are drafting SEGMENT 1 of %d for this chapter.\n"+
+				"- Dramatize ONLY the beats assigned in ASSIGNED BEATS FOR THIS SEGMENT (~%d words, minimum %d words).\n"+
+				"- Do NOT rush ahead into beats belonging to later segments and do NOT wrap up the chapter early; end cleanly at the conclusion of your last assigned beat.",
+			totalSegments, segmentTargetWords, minWords)
+	} else if segIndex == totalSegments {
+		segRules = fmt.Sprintf(
+			"You are drafting the FINAL SEGMENT (%d of %d) for this chapter.\n"+
+				"- Continue seamlessly from PRIOR PROSE TAIL without repeating sentences or restarting the scene.\n"+
+				"- Dramatize ONLY the beats assigned in ASSIGNED BEATS FOR THIS SEGMENT (~%d words, minimum %d words), ending on concrete action, dialogue, or an unresolved logistical beat.",
+			segIndex, totalSegments, segmentTargetWords, minWords)
+	} else {
+		segRules = fmt.Sprintf(
+			"You are drafting SEGMENT %d of %d for this chapter.\n"+
+				"- Continue seamlessly from PRIOR PROSE TAIL without repeating sentences or restarting the scene.\n"+
+				"- Dramatize ONLY the beats assigned in ASSIGNED BEATS FOR THIS SEGMENT (~%d words, minimum %d words). Do NOT jump ahead to later segments or conclude the chapter prematurely.",
+			segIndex, totalSegments, segmentTargetWords, minWords)
+	}
+
+	system := buildProseBaseSystem(ctx.Work.Language, writerCfg) +
+		"\n\n## SEGMENT EXECUTION RULES\n" + segRules
+
+	var userB strings.Builder
+	userB.WriteString(formatStoryBiblePrompt(ctx, memories))
+	userB.WriteString(fmt.Sprintf("\n\n## CHAPTER TO WRITE\nTitle: %s\nSegment: %d of %d (~%d words for this segment)\nPrompt / Direction: %s\n",
+		chapterTitle, segIndex, totalSegments, segmentTargetWords, scenePrompt))
+
+	if fullBeat != nil {
+		userB.WriteString(fmt.Sprintf("\n## FULL CHAPTER STRUCTURAL MAP (CONTEXT ONLY — DO NOT WRITE FUTURE SEGMENTS YET)\nScene Goal: %s\nSetting Notes: %s\n",
+			fullBeat.SceneGoal, fullBeat.SettingNotes))
+		if len(fullBeat.ContinuityReminders) > 0 {
+			userB.WriteString("Continuity Reminders: " + strings.Join(fullBeat.ContinuityReminders, "; ") + "\n")
+		}
+	}
+
+	segJSON, _ := json.MarshalIndent(segmentBeats, "", "  ")
+	userB.WriteString(fmt.Sprintf("\n## ASSIGNED BEATS FOR THIS SEGMENT (WRITE ONLY THESE)\n%s\n", string(segJSON)))
+
+	if strings.TrimSpace(priorProseTail) != "" {
+		userB.WriteString(fmt.Sprintf("\n## PRIOR PROSE TAIL (CONTINUE SEAMLESSLY FROM HERE — DO NOT REPEAT)\n%s\n", priorProseTail))
+	}
+
+	return []ChatMessage{
+		{Role: "system", Content: system},
+		{Role: "user", Content: userB.String()},
+	}
+}
+
 func BuildValidatorMessages(ctx *models.WorkBibleContext, chapterContent string) []ChatMessage {
 	system := `You are a deterministic continuity auditor and anti-slop prose validator for novel manuscripts.
-Verify EVERY character, object, location, and relationship against the Story Bible and canon timeline, AND audit the prose against all Novel Storyteller rules (zero authorial interpretation, one actor per action paragraph, kinematics over modifiers, literal causality, embodied emotion, recall fidelity, clean prose typography, and Spanish raya if language is 'es').
+Verify EVERY character, object, location, and relationship against the Story Bible and canon timeline, AND audit the prose against all Novel Storyteller rules (zero authorial interpretation, one actor per action paragraph, kinematics over modifiers, literal causality, embodied emotion, recall fidelity, clean prose typography, standard double quotes without dialogue dashes for English, and Spanish editorial raya (—) only if language is 'es').
 
 CRITICAL RPG STATE & IN-SCENE TRANSITION RULES:
 - A character's RPG State (including entries marked IN-PROGRESS DRAFT STATE) is AUTHORITATIVE for this scene. Do NOT flag injuries, conditions, possessions, or knowledge present in their RPG State as missing from the Story Bible.

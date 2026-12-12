@@ -3,9 +3,11 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { ArrowLeft, ChevronLeft, ChevronRight, Type } from 'lucide-react';
 import { api } from '../api/client';
+import { usePreferences } from '../context/PreferencesContext';
 
 export function ReaderPage() {
   const { workId, chapterId } = useParams({ from: '/works/$workId/chapters/$chapterId' });
+  const { t } = usePreferences();
   const [fontSize, setFontSize] = useState<'base' | 'lg' | 'xl'>('lg');
 
   const { data: workData } = useQuery({
@@ -32,13 +34,13 @@ export function ReaderPage() {
     fontSize === 'base' ? 'text-base leading-7' : fontSize === 'xl' ? 'text-xl leading-9' : 'text-lg leading-8';
 
   if (isLoading) {
-    return <div className="mx-auto max-w-3xl px-4 py-12 text-sm text-stone-500">Loading chapter...</div>;
+    return <div className="mx-auto max-w-3xl px-4 py-12 text-sm text-stone-500">{t('reader.loading')}</div>;
   }
 
   if (error || !chapterData?.chapter) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-12 text-sm text-red-700">
-        {error instanceof Error ? error.message : 'Chapter not available.'}
+        {error instanceof Error ? error.message : t('reader.notAvailable')}
       </div>
     );
   }
@@ -76,16 +78,16 @@ export function ReaderPage() {
 
       <article className="py-4">
         <div className="text-xs font-semibold uppercase tracking-widest text-stone-400">
-          Chapter {ch.chapter_number}
+          {t('reader.chapter')} {ch.chapter_number}
           {ch.status === 'draft' && (
-            <span className="ml-2 rounded bg-amber-100 px-2 py-0.5 text-amber-800">DRAFT PREVIEW</span>
+            <span className="ml-2 rounded bg-amber-100 px-2 py-0.5 text-amber-800">{t('reader.draftPreview')}</span>
           )}
         </div>
         <h1 className="mt-2 font-serif text-3xl sm:text-4xl font-semibold text-stone-900">{ch.title}</h1>
 
         <div className={`mt-8 font-serif text-stone-800 space-y-5 ${sizeClass}`}>
           {paragraphs.length === 0 ? (
-            <p className="italic text-stone-400">This chapter has no narrative prose yet.</p>
+            <p className="italic text-stone-400">{t('reader.emptyProse')}</p>
           ) : (
             paragraphs.map((p, i) => (
               <p key={i} className="whitespace-pre-line">
@@ -125,7 +127,7 @@ export function ReaderPage() {
             params={{ workId }}
             className="rounded-lg border border-stone-300 bg-white px-4 py-2 font-medium text-stone-700 hover:bg-stone-50"
           >
-            Back to Index
+            {t('reader.backToIndex')}
           </Link>
         )}
       </nav>

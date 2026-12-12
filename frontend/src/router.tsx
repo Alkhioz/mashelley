@@ -8,6 +8,7 @@ import {
   useRouterState,
 } from '@tanstack/react-router';
 import { useAuth } from './context/AuthContext';
+import { usePreferences } from './context/PreferencesContext';
 import { AppShell } from './components/AppShell';
 import { LoginPage } from './pages/LoginPage';
 import { WorksPage } from './pages/WorksPage';
@@ -20,6 +21,7 @@ import { WriterSettingsPage } from './pages/WriterSettingsPage';
 
 function RootLayout() {
   const { user, isLoading } = useAuth();
+  const { t } = usePreferences();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
 
@@ -35,7 +37,7 @@ function RootLayout() {
   if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#faf8f5] text-sm text-stone-500">
-        Checking session...
+        {t('auth.checkingSession')}
       </div>
     );
   }
@@ -88,8 +90,9 @@ const studioRoute = createRoute({
   path: '/works/$workId/studio',
   component: function ProtectedStudio() {
     const { canWrite } = useAuth();
+    const { t } = usePreferences();
     if (!canWrite) {
-      return <div className="p-8 text-sm text-red-700">Writer or Admin role required.</div>;
+      return <div className="p-8 text-sm text-red-700">{t('auth.writerRequired')}</div>;
     }
     return <StudioPage />;
   },
@@ -100,8 +103,9 @@ const modelSettingsRoute = createRoute({
   path: '/settings/models',
   component: function ProtectedModels() {
     const { isAdmin } = useAuth();
+    const { t } = usePreferences();
     if (!isAdmin) {
-      return <div className="p-8 text-sm text-red-700">Admin role required.</div>;
+      return <div className="p-8 text-sm text-red-700">{t('auth.adminRequired')}</div>;
     }
     return <ModelSettingsPage />;
   },
@@ -112,8 +116,9 @@ const adminUsersRoute = createRoute({
   path: '/admin/users',
   component: function ProtectedUsers() {
     const { isAdmin } = useAuth();
+    const { t } = usePreferences();
     if (!isAdmin) {
-      return <div className="p-8 text-sm text-red-700">Admin role required.</div>;
+      return <div className="p-8 text-sm text-red-700">{t('auth.adminRequired')}</div>;
     }
     return <AdminUsersPage />;
   },
@@ -124,8 +129,9 @@ const writerSettingsRoute = createRoute({
   path: '/settings/writer',
   component: function ProtectedWriterSettings() {
     const { canWrite } = useAuth();
+    const { t } = usePreferences();
     if (!canWrite) {
-      return <div className="p-8 text-sm text-red-700">Writer or Admin role required.</div>;
+      return <div className="p-8 text-sm text-red-700">{t('auth.writerRequired')}</div>;
     }
     return <WriterSettingsPage />;
   },

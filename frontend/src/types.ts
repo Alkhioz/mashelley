@@ -1,4 +1,6 @@
 export type Role = 'admin' | 'writer' | 'reader';
+export type UILanguage = 'en' | 'es';
+export type UITheme = 'light' | 'dark';
 
 export interface WriterLLMConfig {
   style_instructions: string;
@@ -30,6 +32,8 @@ export interface User {
   role: Role;
   is_active: boolean;
   writer_config?: WriterLLMConfig;
+  ui_language?: UILanguage;
+  ui_theme?: UITheme;
   created_at: string;
   updated_at: string;
 }

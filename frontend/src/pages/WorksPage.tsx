@@ -4,10 +4,12 @@ import { Link } from '@tanstack/react-router';
 import { BookOpen, Eye, EyeOff, Globe, Plus, Sparkles, Tag, Trash2, X } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { usePreferences } from '../context/PreferencesContext';
 import type { Work } from '../types';
 
 export function WorksPage() {
   const { user, canWrite } = useAuth();
+  const { t } = usePreferences();
   const qc = useQueryClient();
   const [showModal, setShowModal] = useState(false);
 
@@ -121,10 +123,8 @@ export function WorksPage() {
     <div className="mx-auto max-w-7xl px-4 sm:px-6 py-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-stone-200 pb-6 mb-8">
         <div>
-          <h1 className="font-serif text-3xl font-semibold text-stone-900">Current Works</h1>
-          <p className="mt-1 text-sm text-stone-600">
-            Select a novel to browse its approved chapter index{canWrite ? ' or open the Storyteller Studio' : ''}.
-          </p>
+          <h1 className="font-serif text-3xl font-semibold text-stone-900">{t('works.title')}</h1>
+          <p className="mt-1 text-sm text-stone-600">{t('works.subtitle')}</p>
         </div>
 
         {canWrite && (
@@ -133,7 +133,7 @@ export function WorksPage() {
             className="inline-flex items-center gap-2 rounded-lg bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800 transition cursor-pointer self-start sm:self-auto"
           >
             <Plus className="h-4 w-4" />
-            New Work
+            {t('works.newWork')}
           </button>
         )}
       </div>
@@ -147,7 +147,7 @@ export function WorksPage() {
       ) : works.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-stone-300 bg-white/60 p-12 text-center">
           <BookOpen className="mx-auto h-10 w-10 text-stone-400" />
-          <h2 className="mt-3 font-serif text-xl font-medium text-stone-800">No works yet</h2>
+          <h2 className="mt-3 font-serif text-xl font-medium text-stone-800">{t('works.empty')}</h2>
           <p className="mt-1 text-sm text-stone-500">
             {canWrite ? 'Create your first novel to start building its Story Bible and chapters.' : 'No published works are available yet.'}
           </p>
@@ -188,7 +188,7 @@ export function WorksPage() {
                         {!w.is_published && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-stone-800 px-2 py-0.5 text-[11px] font-medium text-white">
                             <EyeOff className="h-2.5 w-2.5" />
-                            Unpublished
+                            {t('works.unpublished')}
                           </span>
                         )}
                       </div>
@@ -201,7 +201,7 @@ export function WorksPage() {
                       </h2>
                     </Link>
                     <div className="mt-1 text-xs text-stone-500">
-                      By <span className="font-medium text-stone-700">{w.author_name || w.author_username || 'Unknown'}</span>
+                      {t('works.by')} <span className="font-medium text-stone-700">{w.author_name || w.author_username || 'Unknown'}</span>
                     </div>
 
                     <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-stone-600">
@@ -239,7 +239,7 @@ export function WorksPage() {
                       params={{ workId: w.id }}
                       className="rounded-md border border-stone-300 px-2.5 py-1 font-medium text-stone-700 hover:bg-stone-100 transition"
                     >
-                      Index
+                      {t('works.read')}
                     </Link>
                     {canEditWork && (
                       <>
@@ -249,7 +249,7 @@ export function WorksPage() {
                           className="inline-flex items-center gap-1 rounded-md bg-stone-900 px-2.5 py-1 font-medium text-white hover:bg-stone-800 transition"
                         >
                           <Sparkles className="h-3 w-3" />
-                          Studio
+                          {t('works.openStudio')}
                         </Link>
                         <button
                           type="button"

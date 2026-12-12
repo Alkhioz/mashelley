@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Cpu, Save } from 'lucide-react';
 import { api } from '../api/client';
+import { usePreferences } from '../context/PreferencesContext';
 import type { ModelConfig, ModelRole } from '../types';
 
 const ROLE_DESCRIPTIONS: Record<ModelRole, { label: string; desc: string }> = {
@@ -45,6 +46,7 @@ const ROLE_DESCRIPTIONS: Record<ModelRole, { label: string; desc: string }> = {
 
 export function ModelSettingsPage() {
   const qc = useQueryClient();
+  const { t } = usePreferences();
   const { data, isLoading } = useQuery({
     queryKey: ['llm', 'models'],
     queryFn: api.listModels,
@@ -92,16 +94,13 @@ export function ModelSettingsPage() {
       <div className="border-b border-stone-200 pb-5 mb-8">
         <div className="flex items-center gap-2 text-stone-900">
           <Cpu className="h-6 w-6" />
-          <h1 className="font-serif text-3xl font-semibold">LLM Role Configuration</h1>
+          <h1 className="font-serif text-3xl font-semibold">{t('models.title')}</h1>
         </div>
-        <p className="mt-1 text-sm text-stone-600">
-          Assign specialized OpenAI-compatible / OpenRouter models per pipeline stage. Toggle{' '}
-          <span className="font-semibold">Force JSON</span> for structured planner, validator, and summarizer stages.
-        </p>
+        <p className="mt-1 text-sm text-stone-600">{t('models.subtitle')}</p>
       </div>
 
       {isLoading ? (
-        <div className="text-sm text-stone-500">Loading model configurations...</div>
+        <div className="text-sm text-stone-500">{t('common.loading')}</div>
       ) : (
         <div className="space-y-4">
           {(data?.models ?? []).map((orig) => {
@@ -120,7 +119,7 @@ export function ModelSettingsPage() {
                     className="inline-flex items-center gap-1.5 rounded-lg bg-stone-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-stone-800 cursor-pointer self-start"
                   >
                     <Save className="h-3.5 w-3.5" />
-                    {savedRole === m.role ? 'Saved' : 'Save Role'}
+                    {savedRole === m.role ? t('models.saved') : t('models.saveRole')}
                   </button>
                 </div>
 

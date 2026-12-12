@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeftRight, ArrowRight, HeartHandshake, Plus, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
+import { usePreferences } from '../context/PreferencesContext';
 import type { CharacterRelationship } from '../types';
 
 const RELATIONSHIP_TYPES = [
@@ -22,6 +23,7 @@ const RELATIONSHIP_STATUSES = ['active', 'strained', 'broken', 'secret', 'evolvi
 
 export function RelationshipsPanel({ workId }: { workId: string }) {
   const qc = useQueryClient();
+  const { t } = usePreferences();
   const { data: charsData } = useQuery({
     queryKey: ['characters', workId],
     queryFn: () => api.listCharacters(workId),
@@ -141,10 +143,8 @@ export function RelationshipsPanel({ workId }: { workId: string }) {
             <HeartHandshake className="h-4 w-4" />
           </span>
           <div>
-            <h2 className="font-serif text-lg font-semibold text-stone-900">Character Relationships</h2>
-            <p className="text-xs text-stone-600">
-              Track dynamic bonds, rivalries, trust scores, and shared history. Active relationships are fed directly to the Beat Planner, Drafter, and Continuity Validator.
-            </p>
+            <h2 className="font-serif text-lg font-semibold text-stone-900">{t('rel.title')}</h2>
+            <p className="text-xs text-stone-600">{t('rel.subtitle')}</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -153,7 +153,7 @@ export function RelationshipsPanel({ workId }: { workId: string }) {
             onChange={(e) => setFilterCharId(e.target.value)}
             className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-700"
           >
-            <option value="">All characters ({relationships.length})</option>
+            <option value="">{t('rel.allCharacters')} ({relationships.length})</option>
             {characters.map((c) => (
               <option key={c.id} value={c.id}>
                 Filter: {c.name}
@@ -165,7 +165,7 @@ export function RelationshipsPanel({ workId }: { workId: string }) {
 
       {characters.length < 2 && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-          Add at least two characters in the Story Bible tab to create relationships between them.
+          {t('rel.needTwoChars')}
         </div>
       )}
 
@@ -177,14 +177,14 @@ export function RelationshipsPanel({ workId }: { workId: string }) {
             className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
-            New Relationship
+            {t('rel.new')}
           </button>
 
           {isLoading ? (
-            <div className="text-xs text-stone-500 py-4 text-center">Loading relationships...</div>
+            <div className="text-xs text-stone-500 py-4 text-center">{t('common.loading')}</div>
           ) : filteredRels.length === 0 ? (
             <div className="rounded-xl border border-stone-200 bg-white p-6 text-center text-xs text-stone-500">
-              No relationships recorded yet.
+              {t('rel.empty')}
             </div>
           ) : (
             <div className="space-y-2 max-h-[600px] overflow-y-auto pr-1">
@@ -248,7 +248,7 @@ export function RelationshipsPanel({ workId }: { workId: string }) {
         >
           <div className="flex items-center justify-between border-b border-stone-100 pb-3">
             <h3 className="font-serif text-lg font-semibold text-stone-900">
-              {selectedId ? 'Edit Relationship' : 'Create Relationship'}
+              {selectedId ? t('rel.edit') : t('rel.create')}
             </h3>
             {selectedId && (
               <button

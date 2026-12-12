@@ -100,13 +100,15 @@ func (s *Store) CreateUser(in CreateUserInput) (*models.User, error) {
 		DisplayName: display,
 		Role:        in.Role,
 		IsActive:    true,
+		UILanguage:  "en",
+		UITheme:     "light",
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
 
 	_, err = s.DB.Exec(
-		`INSERT INTO users (id, username, display_name, password_hash, role, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
-		u.ID, u.Username, u.DisplayName, hash, u.Role, u.CreatedAt, u.UpdatedAt,
+		`INSERT INTO users (id, username, display_name, password_hash, role, is_active, ui_language, ui_theme, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+		u.ID, u.Username, u.DisplayName, hash, u.Role, u.UILanguage, u.UITheme, u.CreatedAt, u.UpdatedAt,
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
@@ -117,8 +119,17 @@ func (s *Store) CreateUser(in CreateUserInput) (*models.User, error) {
 	return u, nil
 }
 
+func normalizeUserDefaults(u *models.User) {
+	if u.UILanguage == "" {
+		u.UILanguage = "en"
+	}
+	if u.UITheme == "" {
+		u.UITheme = "light"
+	}
+}
+
 func (s *Store) ListUsers() ([]models.User, error) {
-	rows, err := s.DB.Query(`SELECT id, username, display_name, role, is_active, writer_config_json, created_at, updated_at FROM users ORDER BY created_at ASC`)
+	rows, err := s.DB.Query(`SELECT id, username, display_name, role, is_active, writer_config_json, ui_language, ui_theme, created_at, updated_at FROM users ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -129,10 +140,11 @@ func (s *Store) ListUsers() ([]models.User, error) {
 		var u models.User
 		var active int
 		var writerCfgRaw string
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &active, &writerCfgRaw, &u.CreatedAt, &u.UpdatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &active, &writerCfgRaw, &u.UILanguage, &u.UITheme, &u.CreatedAt, &u.UpdatedAt); err != nil {
 			return nil, err
 		}
 		u.IsActive = active == 1
+		normalizeUserDefaults(&u)
 		u.WriterConfig = unmarshalOrDefault(writerCfgRaw, models.WriterLLMConfig{})
 		users = append(users, u)
 	}
@@ -143,8 +155,8 @@ func (s *Store) GetUserByID(id string) (*models.User, error) {
 	var u models.User
 	var active int
 	var writerCfgRaw string
-	err := s.DB.QueryRow(`SELECT id, username, display_name, role, is_active, writer_config_json, created_at, updated_at FROM users WHERE id = ?`, id).
-		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &active, &writerCfgRaw, &u.CreatedAt, &u.UpdatedAt)
+	err := s.DB.QueryRow(`SELECT id, username, display_name, role, is_active, writer_config_json, ui_language, ui_theme, created_at, updated_at FROM users WHERE id = ?`, id).
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &active, &writerCfgRaw, &u.UILanguage, &u.UITheme, &u.CreatedAt, &u.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, ErrNotFound
 	}
@@ -152,6 +164,7 @@ func (s *Store) GetUserByID(id string) (*models.User, error) {
 		return nil, err
 	}
 	u.IsActive = active == 1
+	normalizeUserDefaults(&u)
 	u.WriterConfig = unmarshalOrDefault(writerCfgRaw, models.WriterLLMConfig{})
 	return &u, nil
 }
@@ -162,8 +175,8 @@ func (s *Store) VerifyLogin(username, password string) (*models.User, error) {
 	var active int
 	var pwHash string
 	var writerCfgRaw string
-	err := s.DB.QueryRow(`SELECT id, username, display_name, password_hash, role, is_active, writer_config_json, created_at, updated_at FROM users WHERE username = ?`, username).
-		Scan(&u.ID, &u.Username, &u.DisplayName, &pwHash, &u.Role, &active, &writerCfgRaw, &u.CreatedAt, &u.UpdatedAt)
+	err := s.DB.QueryRow(`SELECT id, username, display_name, password_hash, role, is_active, writer_config_json, ui_language, ui_theme, created_at, updated_at FROM users WHERE username = ?`, username).
+		Scan(&u.ID, &u.Username, &u.DisplayName, &pwHash, &u.Role, &active, &writerCfgRaw, &u.UILanguage, &u.UITheme, &u.CreatedAt, &u.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, ErrNotFound
 	}
@@ -171,6 +184,7 @@ func (s *Store) VerifyLogin(username, password string) (*models.User, error) {
 		return nil, err
 	}
 	u.IsActive = active == 1
+	normalizeUserDefaults(&u)
 	u.WriterConfig = unmarshalOrDefault(writerCfgRaw, models.WriterLLMConfig{})
 	if !u.IsActive {
 		return nil, errors.New("user disabled")
@@ -229,6 +243,46 @@ func (s *Store) UpdateUser(id string, in UpdateUserInput) (*models.User, error) 
 		_, _ = s.DB.Exec(`DELETE FROM sessions WHERE user_id = ?`, id)
 	}
 	return current, nil
+}
+
+type UpdateUserPreferencesInput struct {
+	UILanguage *string `json:"ui_language"`
+	UITheme    *string `json:"ui_theme"`
+}
+
+func (s *Store) UpdateUserPreferences(userID string, in UpdateUserPreferencesInput) (*models.User, error) {
+	current, err := s.GetUserByID(userID)
+	if err != nil {
+		return nil, err
+	}
+	lang := current.UILanguage
+	theme := current.UITheme
+	if in.UILanguage != nil {
+		v := strings.TrimSpace(strings.ToLower(*in.UILanguage))
+		if v != "en" && v != "es" {
+			return nil, errors.New("ui_language must be 'en' or 'es'")
+		}
+		lang = v
+	}
+	if in.UITheme != nil {
+		v := strings.TrimSpace(strings.ToLower(*in.UITheme))
+		if v != "light" && v != "dark" {
+			return nil, errors.New("ui_theme must be 'light' or 'dark'")
+		}
+		theme = v
+	}
+	now := nowUTC()
+	res, err := s.DB.Exec(
+		`UPDATE users SET ui_language = ?, ui_theme = ?, updated_at = ? WHERE id = ?`,
+		lang, theme, now, userID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+	return s.GetUserByID(userID)
 }
 
 func (s *Store) UpdateUserWriterConfig(userID string, cfg models.WriterLLMConfig) (*models.User, error) {
