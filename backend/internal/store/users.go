@@ -33,6 +33,27 @@ type UpdateUserInput struct {
 	Password    *string
 }
 
+type UpdateUserProfileInput struct {
+	Username        *string
+	DisplayName     *string
+	CurrentPassword *string
+	NewPassword     *string
+}
+
+func normalizeUsername(raw string) (string, error) {
+	u := strings.TrimSpace(strings.ToLower(raw))
+	if u == "" {
+		return "", errors.New("username is required")
+	}
+	if len(u) > 64 {
+		return "", errors.New("username is too long")
+	}
+	if strings.ContainsAny(u, " \t\r\n") {
+		return "", errors.New("username cannot contain whitespace")
+	}
+	return u, nil
+}
+
 func (s *Store) CountUsers() (int, error) {
 	var count int
 	err := s.DB.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&count)
@@ -243,6 +264,62 @@ func (s *Store) UpdateUser(id string, in UpdateUserInput) (*models.User, error) 
 		_, _ = s.DB.Exec(`DELETE FROM sessions WHERE user_id = ?`, id)
 	}
 	return current, nil
+}
+
+func (s *Store) UpdateUserProfile(userID string, in UpdateUserProfileInput) (*models.User, error) {
+	var currentUsername, currentDisplayName, existingHash string
+	err := s.DB.QueryRow(
+		`SELECT username, display_name, password_hash FROM users WHERE id = ?`,
+		userID,
+	).Scan(&currentUsername, &currentDisplayName, &existingHash)
+	if err == sql.ErrNoRows {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	username := currentUsername
+	displayName := currentDisplayName
+	pwHash := existingHash
+
+	if in.Username != nil {
+		u, err := normalizeUsername(*in.Username)
+		if err != nil {
+			return nil, err
+		}
+		username = u
+	}
+	if in.DisplayName != nil {
+		displayName = strings.TrimSpace(*in.DisplayName)
+	}
+	if in.NewPassword != nil && *in.NewPassword != "" {
+		if in.CurrentPassword == nil || *in.CurrentPassword == "" {
+			return nil, errors.New("current password is required to change password")
+		}
+		ok, err := auth.VerifyPassword(*in.CurrentPassword, existingHash)
+		if err != nil || !ok {
+			return nil, errors.New("current password is incorrect")
+		}
+		hash, err := auth.HashPassword(*in.NewPassword)
+		if err != nil {
+			return nil, err
+		}
+		pwHash = hash
+	}
+
+	now := nowUTC()
+	_, err = s.DB.Exec(
+		`UPDATE users SET username = ?, display_name = ?, password_hash = ?, updated_at = ? WHERE id = ?`,
+		username, displayName, pwHash, now, userID,
+	)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			return nil, ErrConflict
+		}
+		return nil, err
+	}
+	return s.GetUserByID(userID)
 }
 
 type UpdateUserPreferencesInput struct {

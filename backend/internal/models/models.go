@@ -55,6 +55,16 @@ type User struct {
 	UpdatedAt    string          `json:"updated_at"`
 }
 
+type InviteLink struct {
+	ID                string `json:"id"`
+	Token             string `json:"token"`
+	Role              Role   `json:"role"`
+	CreatedBy         string `json:"created_by"`
+	CreatedByUsername string `json:"created_by_username"`
+	ExpiresAt         string `json:"expires_at"`
+	CreatedAt         string `json:"created_at"`
+}
+
 type Work struct {
 	ID                   string            `json:"id"`
 	Title                string            `json:"title"`

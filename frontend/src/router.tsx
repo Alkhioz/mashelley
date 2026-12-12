@@ -19,21 +19,25 @@ import { ModelSettingsPage } from './pages/ModelSettingsPage';
 import { AdminUsersPage } from './pages/AdminUsersPage';
 import { AdminAIUsagePage } from './pages/AdminAIUsagePage';
 import { WriterSettingsPage } from './pages/WriterSettingsPage';
+import { AccountSettingsPage } from './pages/AccountSettingsPage';
+import { InviteAcceptPage } from './pages/InviteAcceptPage';
 
 function RootLayout() {
   const { user, isLoading } = useAuth();
   const { t } = usePreferences();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const isInviteRoute = pathname.startsWith('/invite/');
+  const isPublicRoute = pathname === '/login' || isInviteRoute;
 
   useEffect(() => {
     if (isLoading) return;
-    if (!user && pathname !== '/login') {
+    if (!user && !isPublicRoute) {
       void navigate({ to: '/login', replace: true });
     } else if (user && pathname === '/login') {
       void navigate({ to: '/', replace: true });
     }
-  }, [user, isLoading, pathname, navigate]);
+  }, [user, isLoading, pathname, isPublicRoute, navigate]);
 
   if (isLoading) {
     return (
@@ -44,11 +48,11 @@ function RootLayout() {
   }
 
   if (!user) {
-    return <LoginPage />;
+    return isPublicRoute ? <Outlet /> : <LoginPage />;
   }
 
-  if (pathname === '/login') {
-    return <LoginPage />;
+  if (isPublicRoute) {
+    return <Outlet />;
   }
 
   return (
@@ -151,8 +155,21 @@ const writerSettingsRoute = createRoute({
   },
 });
 
+const accountSettingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/settings/account',
+  component: AccountSettingsPage,
+});
+
+const inviteAcceptRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/invite/$token',
+  component: InviteAcceptPage,
+});
+
 const routeTree = rootRoute.addChildren([
   loginRoute,
+  inviteAcceptRoute,
   worksRoute,
   workIndexRoute,
   readerRoute,
@@ -161,6 +178,7 @@ const routeTree = rootRoute.addChildren([
   adminUsersRoute,
   adminAIUsageRoute,
   writerSettingsRoute,
+  accountSettingsRoute,
 ]);
 
 export const router = createRouter({ routeTree });

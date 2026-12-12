@@ -55,19 +55,27 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/auth/me", auth.RequireAuth(s.handleMe))
+	mux.HandleFunc("PATCH /api/auth/me/profile", auth.RequireAuth(s.handleUpdateMyProfile))
 	mux.HandleFunc("PATCH /api/auth/me/preferences", auth.RequireAuth(s.handleUpdateMyPreferences))
+
+	// Public Invite Links
+	mux.HandleFunc("GET /api/invites/{token}", s.handleGetInvite)
+	mux.HandleFunc("POST /api/invites/{token}/accept", s.handleAcceptInvite)
 
 	// Writer & Admin personal LLM style config
 	writerOrAdmin := auth.RequireRoles(models.RoleWriter, models.RoleAdmin)
 	mux.HandleFunc("GET /api/auth/me/writer-config", writerOrAdmin(s.handleGetMyWriterConfig))
 	mux.HandleFunc("PUT /api/auth/me/writer-config", writerOrAdmin(s.handleUpdateMyWriterConfig))
 
-	// Admin Users
+	// Admin Users & Invites
 	adminOnly := auth.RequireRoles(models.RoleAdmin)
 	mux.HandleFunc("GET /api/admin/users", adminOnly(s.handleListUsers))
 	mux.HandleFunc("POST /api/admin/users", adminOnly(s.handleCreateUser))
 	mux.HandleFunc("PATCH /api/admin/users/{id}", adminOnly(s.handleUpdateUser))
 	mux.HandleFunc("DELETE /api/admin/users/{id}", adminOnly(s.handleDeleteUser))
+	mux.HandleFunc("GET /api/admin/invites", adminOnly(s.handleListInvites))
+	mux.HandleFunc("POST /api/admin/invites", adminOnly(s.handleCreateInvite))
+	mux.HandleFunc("DELETE /api/admin/invites/{id}", adminOnly(s.handleDeleteInvite))
 
 	// Works
 	anyAuth := auth.RequireAuth
@@ -171,6 +179,8 @@ func handleStoreError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not found")
 	case errors.Is(err, store.ErrConflict):
 		writeError(w, http.StatusConflict, "resource already exists")
+	case errors.Is(err, store.ErrInviteExpired):
+		writeError(w, http.StatusGone, "invite link has expired")
 	default:
 		writeError(w, http.StatusBadRequest, err.Error())
 	}
@@ -208,6 +218,35 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"user": auth.UserFromContext(r.Context())})
+}
+
+func (s *Server) handleUpdateMyProfile(w http.ResponseWriter, r *http.Request) {
+	me := auth.UserFromContext(r.Context())
+	var body struct {
+		Username        *string `json:"username"`
+		DisplayName     *string `json:"display_name"`
+		CurrentPassword *string `json:"current_password"`
+		NewPassword     *string `json:"new_password"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	updated, err := s.Store.UpdateUserProfile(me.ID, store.UpdateUserProfileInput{
+		Username:        body.Username,
+		DisplayName:     body.DisplayName,
+		CurrentPassword: body.CurrentPassword,
+		NewPassword:     body.NewPassword,
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			writeError(w, http.StatusConflict, "username is already taken")
+			return
+		}
+		handleStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user": updated})
 }
 
 func (s *Server) handleUpdateMyPreferences(w http.ResponseWriter, r *http.Request) {
@@ -331,6 +370,128 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleListInvites(w http.ResponseWriter, _ *http.Request) {
+	invites, err := s.Store.ListActiveInvites()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"invites": invites})
+}
+
+func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
+	me := auth.UserFromContext(r.Context())
+	var body struct {
+		Role             models.Role `json:"role"`
+		ExpiresInMinutes *int        `json:"expires_in_minutes"`
+		ExpiresInHours   *float64    `json:"expires_in_hours"`
+		ExpiresAt        *string     `json:"expires_at"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if body.Role == "" {
+		body.Role = models.RoleReader
+	}
+	if !body.Role.IsValid() {
+		writeError(w, http.StatusBadRequest, "invalid role")
+		return
+	}
+
+	now := time.Now().UTC()
+	var expiresAt time.Time
+	switch {
+	case body.ExpiresInMinutes != nil:
+		if *body.ExpiresInMinutes < 1 || *body.ExpiresInMinutes > 43200 {
+			writeError(w, http.StatusBadRequest, "expires_in_minutes must be between 1 and 43200")
+			return
+		}
+		expiresAt = now.Add(time.Duration(*body.ExpiresInMinutes) * time.Minute)
+	case body.ExpiresInHours != nil:
+		if *body.ExpiresInHours <= 0 || *body.ExpiresInHours > 720 {
+			writeError(w, http.StatusBadRequest, "expires_in_hours must be between 0 and 720")
+			return
+		}
+		expiresAt = now.Add(time.Duration(*body.ExpiresInHours * float64(time.Hour)))
+	case body.ExpiresAt != nil && strings.TrimSpace(*body.ExpiresAt) != "":
+		parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(*body.ExpiresAt))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "expires_at must be a valid RFC3339 timestamp")
+			return
+		}
+		if !parsed.UTC().After(now) {
+			writeError(w, http.StatusBadRequest, "expires_at must be in the future")
+			return
+		}
+		expiresAt = parsed.UTC()
+	default:
+		expiresAt = now.Add(24 * time.Hour)
+	}
+
+	inv, err := s.Store.CreateInvite(store.CreateInviteInput{
+		Role:      body.Role,
+		CreatedBy: me.ID,
+		ExpiresAt: expiresAt,
+	})
+	if err != nil {
+		handleStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"invite": inv})
+}
+
+func (s *Server) handleDeleteInvite(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.Store.DeleteInvite(id); err != nil {
+		handleStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleGetInvite(w http.ResponseWriter, r *http.Request) {
+	token := r.PathValue("token")
+	inv, err := s.Store.GetValidInviteByToken(token)
+	if err != nil {
+		handleStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"invite": map[string]any{
+			"role":       inv.Role,
+			"expires_at": inv.ExpiresAt,
+		},
+	})
+}
+
+func (s *Server) handleAcceptInvite(w http.ResponseWriter, r *http.Request) {
+	token := r.PathValue("token")
+	var body struct {
+		Username    string `json:"username"`
+		DisplayName string `json:"display_name"`
+		Password    string `json:"password"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	user, err := s.Store.RedeemInvite(token, body.Username, body.DisplayName, body.Password)
+	if err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			writeError(w, http.StatusConflict, "username is already taken")
+			return
+		}
+		handleStoreError(w, err)
+		return
+	}
+	if err := s.Sessions.CreateSession(w, user.ID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create session")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"user": user})
 }
 
 func canManageWork(me *models.User, work *models.Work) bool {

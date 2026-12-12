@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { BookOpen, Cpu, Gauge, Globe, LogOut, Moon, Shield, Feather, Sliders, Sun } from 'lucide-react';
+import { BookOpen, Cpu, Gauge, Globe, LogOut, Moon, Shield, Feather, Sliders, Sun, User } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { usePreferences } from '../context/PreferencesContext';
 
@@ -94,14 +94,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
 
             {user && (
-              <div className="flex items-center gap-3 pl-1">
-                <div className="text-right hidden sm:block">
-                  <div className="text-xs font-medium text-stone-900">{user.display_name || user.username}</div>
-                  <div className="text-[11px] uppercase tracking-wider text-stone-500">{user.role}</div>
-                </div>
-                <span className="sm:hidden rounded-full bg-stone-200 px-2 py-0.5 text-xs font-medium uppercase text-stone-700">
-                  {user.role}
-                </span>
+              <div className="flex items-center gap-2.5 pl-1">
+                <Link
+                  to="/settings/account"
+                  title={t('nav.account')}
+                  className="flex items-center gap-2 rounded-md px-2 py-1 text-right hover:bg-stone-200/60 [&.active]:bg-stone-200/80 dark:hover:bg-[#322d29] dark:[&.active]:bg-[#3d3732] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/70 transition"
+                >
+                  <User className="h-4 w-4 text-stone-600" />
+                  <div className="hidden sm:block">
+                    <div className="text-xs font-medium text-stone-900">{user.display_name || user.username}</div>
+                    <div className="text-[11px] uppercase tracking-wider text-stone-500">{user.role}</div>
+                  </div>
+                  <span className="sm:hidden rounded-full bg-stone-200 px-2 py-0.5 text-xs font-medium uppercase text-stone-700">
+                    {user.role}
+                  </span>
+                </Link>
                 <button
                   onClick={handleLogout}
                   title={t('nav.signOut')}

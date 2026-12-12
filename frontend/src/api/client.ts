@@ -12,11 +12,13 @@ import type {
   CharacterRelationship,
   CoverGenerationInput,
   HiddenTruth,
+  InviteLink,
   LoreEntry,
   ModelConfig,
   ModelRole,
   ProposedEvent,
   ProposedStateUpdate,
+  PublicInviteInfo,
   SceneEntities,
   SeedPlan,
   StoryEvent,
@@ -82,6 +84,16 @@ export const api = {
       body: JSON.stringify({ username, password }),
     }),
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  updateMyProfile: (payload: {
+    username?: string;
+    display_name?: string;
+    current_password?: string;
+    new_password?: string;
+  }) =>
+    request<{ user: User }>('/api/auth/me/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
   updateMyPreferences: (payload: { ui_language?: UILanguage; ui_theme?: UITheme }) =>
     request<{ user: User }>('/api/auth/me/preferences', {
       method: 'PATCH',
@@ -103,6 +115,22 @@ export const api = {
     payload: { display_name?: string; role?: string; is_active?: boolean; password?: string },
   ) => request<{ user: User }>(`/api/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   deleteUser: (id: string) => request<{ ok: boolean }>(`/api/admin/users/${id}`, { method: 'DELETE' }),
+
+  // Invites (Admin & Public)
+  listInvites: () => request<{ invites: InviteLink[] }>('/api/admin/invites'),
+  createInvite: (payload: {
+    role: string;
+    expires_in_minutes?: number;
+    expires_in_hours?: number;
+    expires_at?: string;
+  }) => request<{ invite: InviteLink }>('/api/admin/invites', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteInvite: (id: string) => request<{ ok: boolean }>(`/api/admin/invites/${id}`, { method: 'DELETE' }),
+  getInvite: (token: string) => request<{ invite: PublicInviteInfo }>(`/api/invites/${encodeURIComponent(token)}`),
+  acceptInvite: (token: string, payload: { username: string; display_name: string; password: string }) =>
+    request<{ user: User }>(`/api/invites/${encodeURIComponent(token)}/accept`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   // Works
   listWorks: () => request<{ works: Work[] }>('/api/works'),

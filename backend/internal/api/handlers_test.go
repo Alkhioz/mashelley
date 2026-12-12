@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"mashelley/backend/internal/auth"
 	"mashelley/backend/internal/config"
@@ -1415,5 +1416,328 @@ func TestPreCallEstimatedCostBlocksImageGeneration(t *testing.T) {
 	}
 	if imgCalls != 0 {
 		t.Fatalf("expected 0 OpenRouter image calls when pre-call estimate exceeds limit, got %d", imgCalls)
+	}
+}
+
+func TestUserSelfProfileUpdate(t *testing.T) {
+	_, h, cleanup := setupTestServer(t)
+	defer cleanup()
+
+	// Unauthenticated profile update returns 401
+	if rr := doReq(t, h, http.MethodPatch, "/api/auth/me/profile", map[string]any{
+		"display_name": "Anon",
+	}, nil); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 unauthenticated, got %d", rr.Code)
+	}
+
+	loginAdmin := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]string{
+		"username": "admin",
+		"password": "supersecret123",
+	}, nil)
+	if loginAdmin.Code != http.StatusOK {
+		t.Fatalf("admin login failed: %d", loginAdmin.Code)
+	}
+	adminCookies := loginAdmin.Result().Cookies()
+
+	// Create two users: reader1 and reader2
+	for _, u := range []string{"reader1", "reader2"} {
+		rr := doReq(t, h, http.MethodPost, "/api/admin/users", map[string]any{
+			"username": u,
+			"password": "initialpass123",
+			"role":     "reader",
+		}, adminCookies)
+		if rr.Code != http.StatusCreated {
+			t.Fatalf("create %s failed: %d %s", u, rr.Code, rr.Body.String())
+		}
+	}
+
+	loginReader := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]string{
+		"username": "reader1",
+		"password": "initialpass123",
+	}, nil)
+	if loginReader.Code != http.StatusOK {
+		t.Fatalf("reader1 login failed: %d", loginReader.Code)
+	}
+	readerCookies := loginReader.Result().Cookies()
+
+	// Update display_name and username
+	rrUpdate := doReq(t, h, http.MethodPatch, "/api/auth/me/profile", map[string]any{
+		"username":     "reader_renamed",
+		"display_name": "Reader Renamed",
+	}, readerCookies)
+	if rrUpdate.Code != http.StatusOK {
+		t.Fatalf("profile update failed: %d %s", rrUpdate.Code, rrUpdate.Body.String())
+	}
+	var updResp struct {
+		User models.User `json:"user"`
+	}
+	_ = json.Unmarshal(rrUpdate.Body.Bytes(), &updResp)
+	if updResp.User.Username != "reader_renamed" || updResp.User.DisplayName != "Reader Renamed" {
+		t.Fatalf("unexpected updated user: %+v", updResp.User)
+	}
+
+	// Updating with own unchanged username succeeds
+	rrSame := doReq(t, h, http.MethodPatch, "/api/auth/me/profile", map[string]any{
+		"username":     "reader_renamed",
+		"display_name": "Reader Updated Again",
+	}, readerCookies)
+	if rrSame.Code != http.StatusOK {
+		t.Fatalf("updating own unchanged username failed: %d %s", rrSame.Code, rrSame.Body.String())
+	}
+
+	// Changing username to an existing user's username returns 409 Conflict
+	rrConflict := doReq(t, h, http.MethodPatch, "/api/auth/me/profile", map[string]any{
+		"username": "reader2",
+	}, readerCookies)
+	if rrConflict.Code != http.StatusConflict {
+		t.Fatalf("expected 409 conflict for duplicate username, got %d %s", rrConflict.Code, rrConflict.Body.String())
+	}
+
+	// Changing password fails without current_password or with wrong current_password
+	rrMissingCur := doReq(t, h, http.MethodPatch, "/api/auth/me/profile", map[string]any{
+		"new_password": "newpassword123",
+	}, readerCookies)
+	if rrMissingCur.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when current_password missing, got %d", rrMissingCur.Code)
+	}
+
+	rrWrongCur := doReq(t, h, http.MethodPatch, "/api/auth/me/profile", map[string]any{
+		"current_password": "wrongpassword",
+		"new_password":     "newpassword123",
+	}, readerCookies)
+	if rrWrongCur.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when current_password wrong, got %d", rrWrongCur.Code)
+	}
+
+	// Changing password with valid current_password succeeds
+	rrPwOK := doReq(t, h, http.MethodPatch, "/api/auth/me/profile", map[string]any{
+		"current_password": "initialpass123",
+		"new_password":     "newpassword123",
+	}, readerCookies)
+	if rrPwOK.Code != http.StatusOK {
+		t.Fatalf("password update failed: %d %s", rrPwOK.Code, rrPwOK.Body.String())
+	}
+
+	// Old password fails, new username + new password succeeds
+	if rr := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]string{
+		"username": "reader_renamed",
+		"password": "initialpass123",
+	}, nil); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("expected old password to fail with 401, got %d", rr.Code)
+	}
+	if rr := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]string{
+		"username": "reader_renamed",
+		"password": "newpassword123",
+	}, nil); rr.Code != http.StatusOK {
+		t.Fatalf("expected new username+password login 200, got %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestAdminInviteLinksAndExpiryCleanup(t *testing.T) {
+	srv, h, cleanup := setupTestServer(t)
+	defer cleanup()
+
+	loginAdmin := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]string{
+		"username": "admin",
+		"password": "supersecret123",
+	}, nil)
+	adminCookies := loginAdmin.Result().Cookies()
+
+	// Create a writer user to verify non-admins are blocked from /api/admin/invites
+	rrWriter := doReq(t, h, http.MethodPost, "/api/admin/users", map[string]any{
+		"username": "writer_no_admin",
+		"password": "writerpass123",
+		"role":     "writer",
+	}, adminCookies)
+	if rrWriter.Code != http.StatusCreated {
+		t.Fatalf("create writer failed: %d", rrWriter.Code)
+	}
+	loginWriter := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]string{
+		"username": "writer_no_admin",
+		"password": "writerpass123",
+	}, nil)
+	writerCookies := loginWriter.Result().Cookies()
+
+	if rr := doReq(t, h, http.MethodGet, "/api/admin/invites", nil, writerCookies); rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin listing invites, got %d", rr.Code)
+	}
+	if rr := doReq(t, h, http.MethodPost, "/api/admin/invites", map[string]any{"role": "reader", "expires_in_minutes": 60}, writerCookies); rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin creating invite, got %d", rr.Code)
+	}
+	if rr := doReq(t, h, http.MethodDelete, "/api/admin/invites/some-id", nil, writerCookies); rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin deleting invite, got %d", rr.Code)
+	}
+
+	// 1. Admin creates an invite link for a writer role
+	rrCreate := doReq(t, h, http.MethodPost, "/api/admin/invites", map[string]any{
+		"role":               "writer",
+		"expires_in_minutes": 60,
+	}, adminCookies)
+	if rrCreate.Code != http.StatusCreated {
+		t.Fatalf("create invite failed: %d %s", rrCreate.Code, rrCreate.Body.String())
+	}
+	var createResp struct {
+		Invite models.InviteLink `json:"invite"`
+	}
+	_ = json.Unmarshal(rrCreate.Body.Bytes(), &createResp)
+	inv1 := createResp.Invite
+	if inv1.Token == "" || inv1.Role != models.RoleWriter {
+		t.Fatalf("unexpected invite created: %+v", inv1)
+	}
+
+	// Admin lists invites and sees inv1
+	rrList := doReq(t, h, http.MethodGet, "/api/admin/invites", nil, adminCookies)
+	if rrList.Code != http.StatusOK {
+		t.Fatalf("list invites failed: %d", rrList.Code)
+	}
+	var listResp struct {
+		Invites []models.InviteLink `json:"invites"`
+	}
+	_ = json.Unmarshal(rrList.Body.Bytes(), &listResp)
+	if len(listResp.Invites) != 1 || listResp.Invites[0].ID != inv1.ID {
+		t.Fatalf("expected 1 invite, got %+v", listResp.Invites)
+	}
+
+	// Public GET /api/invites/{token} returns role and expires_at
+	rrGetPub := doReq(t, h, http.MethodGet, "/api/invites/"+inv1.Token, nil, nil)
+	if rrGetPub.Code != http.StatusOK {
+		t.Fatalf("get public invite failed: %d %s", rrGetPub.Code, rrGetPub.Body.String())
+	}
+
+	// Accepting with an already-taken username returns 409 and preserves the invite link
+	rrDup := doReq(t, h, http.MethodPost, "/api/invites/"+inv1.Token+"/accept", map[string]any{
+		"username":     "admin",
+		"display_name": "Duplicate",
+		"password":     "validpass123",
+	}, nil)
+	if rrDup.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on duplicate username, got %d %s", rrDup.Code, rrDup.Body.String())
+	}
+
+	// Accepting with valid details returns 201, sets session cookie, creates writer user, and deletes invite
+	rrAccept := doReq(t, h, http.MethodPost, "/api/invites/"+inv1.Token+"/accept", map[string]any{
+		"username":     "invited_writer",
+		"display_name": "Invited Writer",
+		"password":     "invitedpass123",
+	}, nil)
+	if rrAccept.Code != http.StatusCreated {
+		t.Fatalf("accept invite failed: %d %s", rrAccept.Code, rrAccept.Body.String())
+	}
+	var acceptResp struct {
+		User models.User `json:"user"`
+	}
+	_ = json.Unmarshal(rrAccept.Body.Bytes(), &acceptResp)
+	if acceptResp.User.Username != "invited_writer" || acceptResp.User.Role != models.RoleWriter {
+		t.Fatalf("unexpected accepted user: %+v", acceptResp.User)
+	}
+	if len(rrAccept.Result().Cookies()) == 0 {
+		t.Fatalf("expected session cookie after accepting invite")
+	}
+
+	// Consumed invite is gone (404)
+	if rr := doReq(t, h, http.MethodGet, "/api/invites/"+inv1.Token, nil, nil); rr.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for consumed invite, got %d", rr.Code)
+	}
+
+	// 2. Admin manually deletes an invite link
+	rrCreate2 := doReq(t, h, http.MethodPost, "/api/admin/invites", map[string]any{
+		"role":               "reader",
+		"expires_in_minutes": 60,
+	}, adminCookies)
+	var createResp2 struct {
+		Invite models.InviteLink `json:"invite"`
+	}
+	_ = json.Unmarshal(rrCreate2.Body.Bytes(), &createResp2)
+	inv2 := createResp2.Invite
+
+	rrDel := doReq(t, h, http.MethodDelete, "/api/admin/invites/"+inv2.ID, nil, adminCookies)
+	if rrDel.Code != http.StatusOK {
+		t.Fatalf("delete invite failed: %d %s", rrDel.Code, rrDel.Body.String())
+	}
+	if rr := doReq(t, h, http.MethodGet, "/api/invites/"+inv2.Token, nil, nil); rr.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 after manual invite deletion, got %d", rr.Code)
+	}
+
+	// 3. Expired invite is deleted when admin checks GET /api/admin/invites
+	rrCreate3 := doReq(t, h, http.MethodPost, "/api/admin/invites", map[string]any{
+		"role":               "reader",
+		"expires_in_minutes": 60,
+	}, adminCookies)
+	var createResp3 struct {
+		Invite models.InviteLink `json:"invite"`
+	}
+	_ = json.Unmarshal(rrCreate3.Body.Bytes(), &createResp3)
+	inv3 := createResp3.Invite
+
+	pastTime := time.Now().UTC().Add(-5 * time.Minute).Format(time.RFC3339)
+	if _, err := srv.Store.DB.Exec(`UPDATE invite_links SET expires_at = ? WHERE id = ?`, pastTime, inv3.ID); err != nil {
+		t.Fatalf("backdate invite 3: %v", err)
+	}
+
+	rrListAfterExpiry := doReq(t, h, http.MethodGet, "/api/admin/invites", nil, adminCookies)
+	if rrListAfterExpiry.Code != http.StatusOK {
+		t.Fatalf("list invites after expiry failed: %d", rrListAfterExpiry.Code)
+	}
+	_ = json.Unmarshal(rrListAfterExpiry.Body.Bytes(), &listResp)
+	if len(listResp.Invites) != 0 {
+		t.Fatalf("expected 0 active invites after pruning, got %+v", listResp.Invites)
+	}
+	var count int
+	if err := srv.Store.DB.QueryRow(`SELECT COUNT(*) FROM invite_links WHERE id = ?`, inv3.ID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("expected expired invite %s to be deleted on admin list, count=%d", inv3.ID, count)
+	}
+
+	// 4. Expired invite is deleted when someone checks GET /api/invites/{token}
+	rrCreate4 := doReq(t, h, http.MethodPost, "/api/admin/invites", map[string]any{
+		"role":               "reader",
+		"expires_in_minutes": 60,
+	}, adminCookies)
+	var createResp4 struct {
+		Invite models.InviteLink `json:"invite"`
+	}
+	_ = json.Unmarshal(rrCreate4.Body.Bytes(), &createResp4)
+	inv4 := createResp4.Invite
+
+	if _, err := srv.Store.DB.Exec(`UPDATE invite_links SET expires_at = ? WHERE id = ?`, pastTime, inv4.ID); err != nil {
+		t.Fatalf("backdate invite 4: %v", err)
+	}
+	if rr := doReq(t, h, http.MethodGet, "/api/invites/"+inv4.Token, nil, nil); rr.Code != http.StatusGone {
+		t.Fatalf("expected 410 Gone on expired GET invite, got %d %s", rr.Code, rr.Body.String())
+	}
+	if err := srv.Store.DB.QueryRow(`SELECT COUNT(*) FROM invite_links WHERE id = ?`, inv4.ID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("expected expired invite %s to be deleted on GET, count=%d", inv4.ID, count)
+	}
+
+	// 5. Expired invite is deleted when someone tries POST /api/invites/{token}/accept
+	rrCreate5 := doReq(t, h, http.MethodPost, "/api/admin/invites", map[string]any{
+		"role":               "reader",
+		"expires_in_minutes": 60,
+	}, adminCookies)
+	var createResp5 struct {
+		Invite models.InviteLink `json:"invite"`
+	}
+	_ = json.Unmarshal(rrCreate5.Body.Bytes(), &createResp5)
+	inv5 := createResp5.Invite
+
+	if _, err := srv.Store.DB.Exec(`UPDATE invite_links SET expires_at = ? WHERE id = ?`, pastTime, inv5.ID); err != nil {
+		t.Fatalf("backdate invite 5: %v", err)
+	}
+	if rr := doReq(t, h, http.MethodPost, "/api/invites/"+inv5.Token+"/accept", map[string]any{
+		"username": "late_user",
+		"password": "latepassword123",
+	}, nil); rr.Code != http.StatusGone {
+		t.Fatalf("expected 410 Gone on expired POST accept invite, got %d %s", rr.Code, rr.Body.String())
+	}
+	if err := srv.Store.DB.QueryRow(`SELECT COUNT(*) FROM invite_links WHERE id = ?`, inv5.ID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("expected expired invite %s to be deleted on accept, count=%d", inv5.ID, count)
 	}
 }

@@ -38,6 +38,21 @@ export interface User {
   updated_at: string;
 }
 
+export interface InviteLink {
+  id: string;
+  token: string;
+  role: Role;
+  created_by: string;
+  created_by_username: string;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface PublicInviteInfo {
+  role: Role;
+  expires_at: string;
+}
+
 export interface Work {
   id: string;
   title: string;
