@@ -1,0 +1,10 @@
+.env
+backend/data/
+backend/mashelley-server
+frontend/node_modules/
+frontend/dist/
+frontend/static-server
+*.db
+*.db-wal
+*.db-shm
+.kilo/
