@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -20,13 +21,16 @@ import (
 
 // UsageGuard validates a user's budget before an LLM call and records token/cost usage after.
 type UsageGuard interface {
-	CheckUserBudget(userID string) error
+	CheckUserBudget(userID string, estimatedCostUSD float64) error
 	RecordUsage(userID string, role models.ModelRole, modelID string, promptTokens, completionTokens, totalTokens int, costUSD float64, costSource string)
 }
 
-type modelPricing struct {
+type ModelPricing struct {
 	PromptPerToken     float64
 	CompletionPerToken float64
+	Image              float64
+	ImageOutput        float64
+	Request            float64
 }
 
 type Client struct {
@@ -34,7 +38,7 @@ type Client struct {
 	cfg          config.Config
 	mu           sync.RWMutex
 	usageGuard   UsageGuard
-	pricingCache map[string]modelPricing
+	pricingCache map[string]ModelPricing
 	pricingAt    time.Time
 }
 
@@ -58,7 +62,7 @@ func NewClient(cfg config.Config) *Client {
 			Transport: transport,
 		},
 		cfg:          cfg,
-		pricingCache: make(map[string]modelPricing),
+		pricingCache: make(map[string]ModelPricing),
 	}
 }
 
@@ -68,19 +72,29 @@ func (c *Client) SetUsageGuard(g UsageGuard) {
 	c.usageGuard = g
 }
 
+func (c *Client) SetModelPricing(modelID string, p ModelPricing) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.pricingCache == nil {
+		c.pricingCache = make(map[string]ModelPricing)
+	}
+	c.pricingCache[modelID] = p
+	c.pricingAt = time.Now()
+}
+
 func (c *Client) getUsageGuard() UsageGuard {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.usageGuard
 }
 
-func (c *Client) checkBudget(ctx context.Context) (string, error) {
+func (c *Client) checkBudget(ctx context.Context, estimatedCostUSD float64) (string, error) {
 	u := auth.UserFromContext(ctx)
 	if u == nil {
 		return "", nil
 	}
 	if g := c.getUsageGuard(); g != nil {
-		if err := g.CheckUserBudget(u.ID); err != nil {
+		if err := g.CheckUserBudget(u.ID, estimatedCostUSD); err != nil {
 			return u.ID, err
 		}
 	}
@@ -123,60 +137,145 @@ func (c *Client) recordUsage(ctx context.Context, userID string, mc models.Model
 	g.RecordUsage(userID, mc.Role, mc.ModelID, promptTok, compTok, totalTok, cost, costSource)
 }
 
-func (c *Client) lookupModelPricing(ctx context.Context, baseURL, apiKey, modelID string) (modelPricing, bool) {
-	if !strings.Contains(strings.ToLower(baseURL), "openrouter.ai") {
-		return modelPricing{}, false
-	}
+func (c *Client) lookupModelPricing(ctx context.Context, baseURL, apiKey, modelID string) (ModelPricing, bool) {
 	c.mu.RLock()
-	if time.Since(c.pricingAt) < time.Hour && len(c.pricingCache) > 0 {
+	if !c.pricingAt.IsZero() && time.Since(c.pricingAt) < time.Hour && len(c.pricingCache) > 0 {
 		p, ok := c.pricingCache[modelID]
 		c.mu.RUnlock()
 		return p, ok
 	}
 	c.mu.RUnlock()
 
+	if !strings.Contains(strings.ToLower(baseURL), "openrouter.ai") {
+		c.mu.RLock()
+		p, ok := c.pricingCache[modelID]
+		c.mu.RUnlock()
+		return p, ok
+	}
+
+	markBackoff := func() {
+		c.mu.Lock()
+		c.pricingAt = time.Now().Add(-55 * time.Minute)
+		c.mu.Unlock()
+	}
+
 	fetchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, baseURL+"/models", nil)
+	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, baseURL+"/models?output_modalities=all", nil)
 	if err != nil {
-		return modelPricing{}, false
+		markBackoff()
+		return ModelPricing{}, false
 	}
 	c.setCommonHeaders(req, apiKey)
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return modelPricing{}, false
+		markBackoff()
+		return ModelPricing{}, false
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return modelPricing{}, false
+		markBackoff()
+		return ModelPricing{}, false
 	}
 	var payload struct {
 		Data []struct {
 			ID      string `json:"id"`
 			Pricing struct {
-				Prompt     string `json:"prompt"`
-				Completion string `json:"completion"`
+				Prompt      string `json:"prompt"`
+				Completion  string `json:"completion"`
+				Image       string `json:"image"`
+				ImageOutput string `json:"image_output"`
+				Request     string `json:"request"`
 			} `json:"pricing"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&payload); err != nil {
-		return modelPricing{}, false
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&payload); err != nil {
+		markBackoff()
+		return ModelPricing{}, false
 	}
-	next := make(map[string]modelPricing, len(payload.Data))
+	next := make(map[string]ModelPricing, len(payload.Data))
 	for _, m := range payload.Data {
 		pVal, _ := strconv.ParseFloat(strings.TrimSpace(m.Pricing.Prompt), 64)
 		cVal, _ := strconv.ParseFloat(strings.TrimSpace(m.Pricing.Completion), 64)
-		if pVal > 0 || cVal > 0 {
-			next[m.ID] = modelPricing{PromptPerToken: pVal, CompletionPerToken: cVal}
+		imgVal, _ := strconv.ParseFloat(strings.TrimSpace(m.Pricing.Image), 64)
+		imgOutVal, _ := strconv.ParseFloat(strings.TrimSpace(m.Pricing.ImageOutput), 64)
+		reqVal, _ := strconv.ParseFloat(strings.TrimSpace(m.Pricing.Request), 64)
+		if pVal > 0 || cVal > 0 || imgVal > 0 || imgOutVal > 0 || reqVal > 0 {
+			next[m.ID] = ModelPricing{
+				PromptPerToken:     pVal,
+				CompletionPerToken: cVal,
+				Image:              imgVal,
+				ImageOutput:        imgOutVal,
+				Request:            reqVal,
+			}
 		}
 	}
 	c.mu.Lock()
-	c.pricingCache = next
+	for k, v := range next {
+		c.pricingCache[k] = v
+	}
 	c.pricingAt = time.Now()
+	p, ok := c.pricingCache[modelID]
 	c.mu.Unlock()
 
-	p, ok := next[modelID]
 	return p, ok
+}
+
+func estimateTokensFromText(s string) int {
+	if len(s) == 0 {
+		return 0
+	}
+	return int(math.Ceil(float64(len(s)) / 3.5))
+}
+
+func (c *Client) estimateChatCost(ctx context.Context, mc models.ModelConfig, baseURL, apiKey string, messages []ChatMessage) float64 {
+	p, ok := c.lookupModelPricing(ctx, baseURL, apiKey, mc.ModelID)
+	if !ok {
+		return 0
+	}
+	promptChars := 0
+	for _, m := range messages {
+		promptChars += len(m.Role) + len(m.Content) + 16
+	}
+	promptTok := int(math.Ceil(float64(promptChars) / 3.5))
+	maxOut := mc.MaxTokens
+	if maxOut <= 0 {
+		maxOut = 2048
+	}
+	return p.Request + float64(promptTok)*p.PromptPerToken + float64(maxOut)*p.CompletionPerToken
+}
+
+func (c *Client) estimateEmbedCost(ctx context.Context, mc models.ModelConfig, baseURL, apiKey, text string) float64 {
+	p, ok := c.lookupModelPricing(ctx, baseURL, apiKey, mc.ModelID)
+	if !ok {
+		return 0
+	}
+	promptTok := estimateTokensFromText(text)
+	return p.Request + float64(promptTok)*p.PromptPerToken
+}
+
+func (c *Client) estimateImageCost(ctx context.Context, mc models.ModelConfig, baseURL, apiKey, prompt string) float64 {
+	p, ok := c.lookupModelPricing(ctx, baseURL, apiKey, mc.ModelID)
+	if !ok {
+		return 0.04
+	}
+	promptTok := estimateTokensFromText(prompt)
+	var imgOutCost float64
+	switch {
+	case p.ImageOutput > 0:
+		if p.ImageOutput >= 0.001 {
+			imgOutCost = p.ImageOutput
+		} else {
+			imgOutCost = 1290 * p.ImageOutput
+		}
+	case p.Image > 0:
+		imgOutCost = p.Image
+	case p.CompletionPerToken > 0:
+		imgOutCost = 1290 * p.CompletionPerToken
+	default:
+		imgOutCost = 0.04
+	}
+	return p.Request + float64(promptTok)*p.PromptPerToken + imgOutCost
 }
 
 type usageResponse struct {
@@ -270,13 +369,20 @@ func (c *Client) setCommonHeaders(req *http.Request, apiKey string) {
 }
 
 func (c *Client) ChatCompletion(ctx context.Context, mc models.ModelConfig, messages []ChatMessage) (string, error) {
-	userID, err := c.checkBudget(ctx)
+	userID, err := c.checkBudget(ctx, 0)
 	if err != nil {
 		return "", err
 	}
 	baseURL, apiKey, err := c.resolveAuth(mc)
 	if err != nil {
 		return "", err
+	}
+	if userID != "" {
+		if est := c.estimateChatCost(ctx, mc, baseURL, apiKey, messages); est > 0 {
+			if _, err := c.checkBudget(ctx, est); err != nil {
+				return "", err
+			}
+		}
 	}
 
 	reqBody := chatCompletionRequest{
@@ -336,13 +442,20 @@ func (c *Client) ChatCompletion(ctx context.Context, mc models.ModelConfig, mess
 }
 
 func (c *Client) Embed(ctx context.Context, mc models.ModelConfig, text string) ([]float32, error) {
-	userID, err := c.checkBudget(ctx)
+	userID, err := c.checkBudget(ctx, 0)
 	if err != nil {
 		return nil, err
 	}
 	baseURL, apiKey, err := c.resolveAuth(mc)
 	if err != nil {
 		return nil, err
+	}
+	if userID != "" {
+		if est := c.estimateEmbedCost(ctx, mc, baseURL, apiKey, text); est > 0 {
+			if _, err := c.checkBudget(ctx, est); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	payload, err := json.Marshal(embeddingsRequest{
@@ -418,13 +531,20 @@ type imageChatResponse struct {
 }
 
 func (c *Client) GenerateImage(ctx context.Context, mc models.ModelConfig, prompt string) (string, error) {
-	userID, err := c.checkBudget(ctx)
+	userID, err := c.checkBudget(ctx, 0)
 	if err != nil {
 		return "", err
 	}
 	baseURL, apiKey, err := c.resolveAuth(mc)
 	if err != nil {
 		return "", err
+	}
+	if userID != "" {
+		if est := c.estimateImageCost(ctx, mc, baseURL, apiKey, prompt); est > 0 {
+			if _, err := c.checkBudget(ctx, est); err != nil {
+				return "", err
+			}
+		}
 	}
 
 	reqBody := imageChatRequest{

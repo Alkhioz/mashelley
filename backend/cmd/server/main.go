@@ -33,7 +33,11 @@ func main() {
 	}
 
 	sm := auth.NewSessionManager(conn, cfg.CookieSecure, cfg.SessionTTLHours)
-	usageTracker := usage.NewTracker()
+	usageTracker, err := usage.NewTrackerWithFile(cfg.UsageStorePath)
+	if err != nil {
+		log.Printf("warning: failed to load usage keystore %q: %v (starting empty)", cfg.UsageStorePath, err)
+		usageTracker = usage.NewTracker()
+	}
 	llmClient := llm.NewClient(cfg)
 	pipeline := llm.NewPipeline(llmClient, st)
 	srv := api.NewServer(cfg, st, sm, pipeline, usageTracker)

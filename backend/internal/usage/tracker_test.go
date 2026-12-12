@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -40,7 +41,7 @@ func TestTrackerRollingWindowAndLimits(t *testing.T) {
 	}
 
 	// Initially allowed
-	if err := tr.CheckLimits("u1", limits); err != nil {
+	if err := tr.CheckLimits("u1", limits, 0); err != nil {
 		t.Fatalf("expected nil initially, got %v", err)
 	}
 
@@ -54,7 +55,7 @@ func TestTrackerRollingWindowAndLimits(t *testing.T) {
 		CostUSD:          0.60,
 		CostSource:       "openrouter",
 	})
-	if err := tr.CheckLimits("u1", limits); err != nil {
+	if err := tr.CheckLimits("u1", limits, 0); err != nil {
 		t.Fatalf("expected nil at $0.60, got %v", err)
 	}
 
@@ -70,7 +71,7 @@ func TestTrackerRollingWindowAndLimits(t *testing.T) {
 		CostSource:       "openrouter",
 	})
 
-	rlErr := tr.CheckLimits("u1", limits)
+	rlErr := tr.CheckLimits("u1", limits, 0)
 	if rlErr == nil {
 		t.Fatalf("expected RateLimitError at $1.05 / $1.00")
 	}
@@ -99,7 +100,7 @@ func TestTrackerRollingWindowAndLimits(t *testing.T) {
 
 	// Advance another 3 hours (total 4h since first record) -> first $0.60 expires from 4h window, leaving $0.45 < $1.00
 	now = now.Add(3 * time.Hour)
-	if err := tr.CheckLimits("u1", limits); err != nil {
+	if err := tr.CheckLimits("u1", limits, 0); err != nil {
 		t.Fatalf("expected limit cleared after 4h window rolled, got %v", err)
 	}
 
@@ -115,7 +116,7 @@ func TestTrackerRollingWindowAndLimits(t *testing.T) {
 			CostSource:  "openrouter",
 		})
 	}
-	rlErr = tr.CheckLimits("u1", limits)
+	rlErr = tr.CheckLimits("u1", limits, 0)
 	if rlErr == nil || rlErr.LimitID != "lim-month" {
 		t.Fatalf("expected lim-month to trigger, got %v", rlErr)
 	}
@@ -131,10 +132,86 @@ func TestTrackerRollingWindowAndLimits(t *testing.T) {
 
 	// ResetUser clears usage so user is unblocked immediately
 	tr.ResetUser("u1")
-	if err := tr.CheckLimits("u1", limits); err != nil {
+	if err := tr.CheckLimits("u1", limits, 0); err != nil {
 		t.Fatalf("expected nil after ResetUser, got %v", err)
 	}
 	if evs := tr.RecentEvents("u1", 10); len(evs) != 0 {
 		t.Fatalf("expected 0 events after ResetUser, got %d", len(evs))
+	}
+}
+
+func TestTrackerPreCallEstimatedCostAndFilePersistence(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	storePath := filepath.Join(t.TempDir(), "keystore.json")
+
+	tr, err := NewTrackerWithFile(storePath)
+	if err != nil {
+		t.Fatalf("NewTrackerWithFile failed: %v", err)
+	}
+	tr.Now = func() time.Time { return now }
+
+	smallLimit := []models.AIUsageLimit{
+		{
+			ID:            "lim-tiny",
+			UserID:        "u1",
+			Label:         "Usage Cap",
+			MaxCostUSD:    0.0100,
+			WindowSeconds: 4 * 3600,
+			Enabled:       true,
+		},
+	}
+
+	// Even with $0 spent, an estimated $0.0388 image call exceeds $0.0100 limit (RetryAfterSeconds == 0)
+	rlErr := tr.CheckLimits("u1", smallLimit, 0.0388)
+	if rlErr == nil {
+		t.Fatalf("expected pre-call RateLimitError when estimated $0.0388 > $0.0100")
+	}
+	if rlErr.EstimatedCostUSD != 0.0388 || rlErr.RetryAfterSeconds != 0 {
+		t.Fatalf("unexpected pre-call error: %+v", rlErr)
+	}
+
+	// With $0.05 cap and $0.04 spent at t=0, a $0.03 estimate is rejected with positive RetryAfterSeconds
+	cap5 := []models.AIUsageLimit{
+		{
+			ID:            "lim-5c",
+			UserID:        "u1",
+			Label:         "5c Cap",
+			MaxCostUSD:    0.05,
+			WindowSeconds: 4 * 3600,
+			Enabled:       true,
+		},
+	}
+	tr.Record(Record{
+		UserID:     "u1",
+		Role:       models.ModelRoleCoverGenerator,
+		ModelID:    "google/gemini-2.5-flash-image",
+		CostUSD:    0.04,
+		CostSource: "openrouter",
+	})
+	now = now.Add(30 * time.Minute)
+	rlErr = tr.CheckLimits("u1", cap5, 0.03)
+	if rlErr == nil || rlErr.RetryAfterSeconds != 3*3600+1800 {
+		t.Fatalf("expected pre-call RateLimitError with RetryAfterSeconds=12600, got %+v", rlErr)
+	}
+
+	// Reload from disk into a fresh Tracker and verify persistence
+	tr2, err := NewTrackerWithFile(storePath)
+	if err != nil {
+		t.Fatalf("reload NewTrackerWithFile failed: %v", err)
+	}
+	tr2.Now = func() time.Time { return now }
+	evs := tr2.RecentEvents("u1", 10)
+	if len(evs) != 1 || evs[0].CostUSD != 0.04 {
+		t.Fatalf("expected persisted event on reload, got %+v", evs)
+	}
+
+	// ResetUser persists removal to disk
+	tr2.ResetUser("u1")
+	tr3, err := NewTrackerWithFile(storePath)
+	if err != nil {
+		t.Fatalf("reload after reset failed: %v", err)
+	}
+	if evs3 := tr3.RecentEvents("u1", 10); len(evs3) != 0 {
+		t.Fatalf("expected 0 events after persisted reset, got %d", len(evs3))
 	}
 }

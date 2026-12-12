@@ -1321,3 +1321,99 @@ func TestAIUsageRatesAndEnforcement(t *testing.T) {
 	}
 	_ = srv
 }
+
+func TestPreCallEstimatedCostBlocksImageGeneration(t *testing.T) {
+	srv, h, cleanup := setupTestServer(t)
+	defer cleanup()
+
+	loginAdmin := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]string{
+		"username": "admin",
+		"password": "supersecret123",
+	}, nil)
+	adminCookies := loginAdmin.Result().Cookies()
+
+	rrWriter := doReq(t, h, http.MethodPost, "/api/admin/users", map[string]any{
+		"username": "writer_img",
+		"password": "writerpass123",
+		"role":     "writer",
+	}, adminCookies)
+	if rrWriter.Code != http.StatusCreated {
+		t.Fatalf("create writer failed: %d %s", rrWriter.Code, rrWriter.Body.String())
+	}
+	var writerCreated struct {
+		User models.User `json:"user"`
+	}
+	_ = json.Unmarshal(rrWriter.Body.Bytes(), &writerCreated)
+	writerID := writerCreated.User.ID
+
+	loginWriter := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]string{
+		"username": "writer_img",
+		"password": "writerpass123",
+	}, nil)
+	writerCookies := loginWriter.Result().Cookies()
+
+	// Create a work as writer_img
+	rrWork := doReq(t, h, http.MethodPost, "/api/works", map[string]any{
+		"title":    "Stormy Beacon",
+		"language": "en",
+	}, writerCookies)
+	if rrWork.Code != http.StatusCreated {
+		t.Fatalf("create work failed: %d %s", rrWork.Code, rrWork.Body.String())
+	}
+	var workResp struct {
+		Work models.Work `json:"work"`
+	}
+	_ = json.Unmarshal(rrWork.Body.Bytes(), &workResp)
+
+	// Mock OpenRouter for cover_generator
+	imgCalls := 0
+	mockOpenRouter := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		imgCalls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"url":"https://example.com/cover.png"}]}`))
+	}))
+	defer mockOpenRouter.Close()
+
+	rrModel := doReq(t, h, http.MethodPut, "/api/llm/models/cover_generator", map[string]any{
+		"provider_url":     mockOpenRouter.URL,
+		"model_id":         "google/gemini-2.5-flash-image",
+		"temperature":      0.7,
+		"max_tokens":       1024,
+		"force_json":       false,
+		"api_key_override": "test-openrouter-key",
+	}, adminCookies)
+	if rrModel.Code != http.StatusOK {
+		t.Fatalf("configure cover model failed: %d %s", rrModel.Code, rrModel.Body.String())
+	}
+
+	srv.Pipeline.Client.SetModelPricing("google/gemini-2.5-flash-image", llm.ModelPricing{
+		PromptPerToken:     0.0000003,
+		CompletionPerToken: 0.00003,
+	})
+
+	// Set $0.01 / 4h limit on writer_img (smaller than ~$0.0388 image cost)
+	rrLimit := doReq(t, h, http.MethodPut, "/api/admin/ai-usage/users/"+writerID+"/limits", map[string]any{
+		"limits": []map[string]any{
+			{
+				"label":          "Usage Cap",
+				"max_cost_usd":   0.01,
+				"window_seconds": 14400,
+				"enabled":        true,
+			},
+		},
+	}, adminCookies)
+	if rrLimit.Code != http.StatusOK {
+		t.Fatalf("set limit failed: %d %s", rrLimit.Code, rrLimit.Body.String())
+	}
+
+	// Cover generation must be rejected BEFORE calling mock OpenRouter
+	rrCover := doReq(t, h, http.MethodPost, "/api/works/"+workResp.Work.ID+"/llm/cover", map[string]any{
+		"include_synopsis": true,
+	}, writerCookies)
+	if rrCover.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 Too Many Requests before image generation, got %d: %s", rrCover.Code, rrCover.Body.String())
+	}
+	if imgCalls != 0 {
+		t.Fatalf("expected 0 OpenRouter image calls when pre-call estimate exceeds limit, got %d", imgCalls)
+	}
+}

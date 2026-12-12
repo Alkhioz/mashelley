@@ -91,8 +91,10 @@ func TestOpenRouterAttributionHeaders(t *testing.T) {
 }
 
 type mockUsageGuard struct {
-	checkErr error
-	recorded []struct {
+	checkErr          error
+	lastEstimatedCost float64
+	maxAllowed        float64
+	recorded          []struct {
 		userID           string
 		role             models.ModelRole
 		modelID          string
@@ -104,8 +106,15 @@ type mockUsageGuard struct {
 	}
 }
 
-func (m *mockUsageGuard) CheckUserBudget(userID string) error {
-	return m.checkErr
+func (m *mockUsageGuard) CheckUserBudget(userID string, estimatedCostUSD float64) error {
+	m.lastEstimatedCost = estimatedCostUSD
+	if m.checkErr != nil {
+		return m.checkErr
+	}
+	if m.maxAllowed > 0 && estimatedCostUSD > m.maxAllowed {
+		return errors.New("estimated cost exceeds limit")
+	}
+	return nil
 }
 
 func (m *mockUsageGuard) RecordUsage(userID string, role models.ModelRole, modelID string, promptTokens, completionTokens, totalTokens int, costUSD float64, costSource string) {
@@ -191,5 +200,40 @@ func TestUsageParsingAndBudgetGuard(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("expected blocked call not to reach HTTP server (calls=%d)", calls)
+	}
+}
+
+func TestPreCallImageEstimationBlocksBeforeRequest(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"url":"https://example.com/cover.png"}]}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(config.Config{OpenRouterAPIKey: "test-key"})
+	c.SetModelPricing("google/gemini-2.5-flash-image", ModelPricing{
+		PromptPerToken:     0.0000003,
+		CompletionPerToken: 0.00003,
+	})
+	guard := &mockUsageGuard{maxAllowed: 0.0100}
+	c.SetUsageGuard(guard)
+
+	ctx := auth.WithUser(context.Background(), &models.User{ID: "user-123", Role: models.RoleWriter})
+	mc := models.ModelConfig{
+		Role:        models.ModelRoleCoverGenerator,
+		ProviderURL: srv.URL,
+		ModelID:     "google/gemini-2.5-flash-image",
+	}
+
+	if _, err := c.GenerateImage(ctx, mc, "A dark lighthouse on stormy cliffs"); err == nil {
+		t.Fatalf("expected GenerateImage to be blocked when estimated cost (~$0.0388) exceeds $0.0100")
+	}
+	if guard.lastEstimatedCost < 0.038 || guard.lastEstimatedCost > 0.040 {
+		t.Fatalf("expected estimated image cost ~$0.0388, got %f", guard.lastEstimatedCost)
+	}
+	if calls != 0 {
+		t.Fatalf("expected 0 outbound HTTP calls when pre-call estimate exceeds limit, got %d", calls)
 	}
 }

@@ -16,7 +16,7 @@ type storeUsageGuard struct {
 	tracker *usage.Tracker
 }
 
-func (g *storeUsageGuard) CheckUserBudget(userID string) error {
+func (g *storeUsageGuard) CheckUserBudget(userID string, estimatedCostUSD float64) error {
 	if g == nil || g.store == nil || g.tracker == nil || userID == "" {
 		return nil
 	}
@@ -24,7 +24,7 @@ func (g *storeUsageGuard) CheckUserBudget(userID string) error {
 	if err != nil {
 		return err
 	}
-	if rlErr := g.tracker.CheckLimits(userID, limits); rlErr != nil {
+	if rlErr := g.tracker.CheckLimits(userID, limits, estimatedCostUSD); rlErr != nil {
 		return rlErr
 	}
 	return nil
@@ -54,7 +54,7 @@ func (s *Server) checkUserBudget(userID string) error {
 	if err != nil {
 		return err
 	}
-	if rlErr := s.Usage.CheckLimits(userID, limits); rlErr != nil {
+	if rlErr := s.Usage.CheckLimits(userID, limits, 0); rlErr != nil {
 		return rlErr
 	}
 	return nil

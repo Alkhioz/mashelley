@@ -179,7 +179,7 @@ export const en = {
   // AI Usage Rates
   'aiUsage.title': 'AI Usage Rates & Limits',
   'aiUsage.subtitle': 'Monitor per-user OpenRouter token and USD spend, and enforce rolling budget caps at the API level.',
-  'aiUsage.ephemeralNotice': 'Usage counters live in an ephemeral in-memory keystore (reset on backend restart or via Reset Usage). Limit rules are persisted in SQLite.',
+  'aiUsage.ephemeralNotice': 'Usage counters are stored in a lightweight persistent keystore file (surviving restarts, resettable via Reset Usage) and limit rules are stored in SQLite. Calls whose estimated cost exceeds your remaining budget are blocked before calling OpenRouter.',
   'aiUsage.totalSpend': 'Total Spend (USD)',
   'aiUsage.totalTokens': 'Total Tokens',
   'aiUsage.totalRequests': 'AI Requests',

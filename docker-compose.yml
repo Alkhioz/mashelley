@@ -16,6 +16,7 @@ services:
     environment:
       PORT: "8080"
       DB_PATH: "/data/mashelley.db"
+      USAGE_STORE_PATH: "${USAGE_STORE_PATH:-/data/ai_usage_keystore.json}"
       COOKIE_SECURE: "${COOKIE_SECURE:-true}"
       SESSION_TTL_HOURS: "${SESSION_TTL_HOURS:-168}"
       ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"

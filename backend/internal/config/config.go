@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -11,6 +12,7 @@ import (
 type Config struct {
 	Port              string
 	DBPath            string
+	UsageStorePath    string
 	CookieSecure      bool
 	SessionTTLHours   int
 	AdminUsername     string
@@ -52,6 +54,11 @@ func Load() Config {
 		dbPath = "./data/mashelley.db"
 	}
 
+	usageStorePath := strings.TrimSpace(os.Getenv("USAGE_STORE_PATH"))
+	if usageStorePath == "" && dbPath != "" && dbPath != ":memory:" {
+		usageStorePath = filepath.Join(filepath.Dir(dbPath), "ai_usage_keystore.json")
+	}
+
 	adminUser := strings.TrimSpace(os.Getenv("ADMIN_USERNAME"))
 	if adminUser == "" {
 		adminUser = "admin"
@@ -78,6 +85,7 @@ func Load() Config {
 	return Config{
 		Port:              port,
 		DBPath:            dbPath,
+		UsageStorePath:    usageStorePath,
 		CookieSecure:      cookieSecure,
 		SessionTTLHours:   ttl,
 		AdminUsername:     adminUser,

@@ -181,7 +181,7 @@ export const es: Record<TranslationKey, string> = {
   // Tasas y Límites de Uso de IA
   'aiUsage.title': 'Tasas y Límites de Uso de IA',
   'aiUsage.subtitle': 'Monitorea el consumo de tokens y gasto USD por usuario en OpenRouter, y aplica límites por ventana móvil en la API.',
-  'aiUsage.ephemeralNotice': 'Los contadores de uso viven en un almacén en memoria efímero (se reinician al reiniciar el backend o con Reiniciar Uso). Las reglas de límite se guardan en SQLite.',
+  'aiUsage.ephemeralNotice': 'Los contadores de uso se guardan en un almacén clave-valor ligero persistente en archivo (sobrevive reinicios y se puede limpiar con Reiniciar Uso) y las reglas de límite se guardan en SQLite. Las solicitudes cuyo costo estimado supere el presupuesto restante se bloquean antes de llamar a OpenRouter.',
   'aiUsage.totalSpend': 'Gasto Total (USD)',
   'aiUsage.totalTokens': 'Tokens Totales',
   'aiUsage.totalRequests': 'Solicitudes IA',
