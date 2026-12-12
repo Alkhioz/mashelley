@@ -263,6 +263,20 @@ export const en = {
   'aiUsage.limitedBadge': 'Limit Reached',
   'aiUsage.unlimitedBadge': 'No Caps',
   'aiUsage.withinLimitsBadge': 'Within Limits',
+
+  // Credits Widget
+  'credits.title': 'AI Credits',
+  'credits.left': '{{amount}} left',
+  'credits.unlimited': 'Unlimited',
+  'credits.limitReached': 'Limit reached',
+  'credits.noLimitsDesc': 'No spending cap is configured for your account.',
+  'credits.spentOf': '{{spent}} / {{max}}',
+  'credits.totalSpent': 'Total spend',
+  'credits.totalRequests': 'Requests',
+  'credits.totalTokens': 'Tokens',
+  'credits.retryIn': 'Resets in ~{{duration}}',
+  'credits.refresh': 'Refresh',
+  'credits.tooltip': 'View remaining AI credits',
 } as const;
 
 export type TranslationKey = keyof typeof en;

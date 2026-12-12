@@ -265,4 +265,18 @@ export const es: Record<TranslationKey, string> = {
   'aiUsage.limitedBadge': 'Límite Alcanzado',
   'aiUsage.unlimitedBadge': 'Sin Límites',
   'aiUsage.withinLimitsBadge': 'Dentro del Límite',
+
+  // Widget de Créditos
+  'credits.title': 'Créditos de IA',
+  'credits.left': '{{amount}} disp.',
+  'credits.unlimited': 'Ilimitado',
+  'credits.limitReached': 'Límite alcanzado',
+  'credits.noLimitsDesc': 'No hay un límite de gasto configurado para tu cuenta.',
+  'credits.spentOf': '{{spent}} / {{max}}',
+  'credits.totalSpent': 'Gasto total',
+  'credits.totalRequests': 'Solicitudes',
+  'credits.totalTokens': 'Tokens',
+  'credits.retryIn': 'Se restablece en ~{{duration}}',
+  'credits.refresh': 'Actualizar',
+  'credits.tooltip': 'Ver créditos de IA restantes',
 };

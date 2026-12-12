@@ -3,6 +3,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { BookOpen, Cpu, Gauge, Globe, LogOut, Moon, Shield, Feather, Sliders, Sun, User } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { usePreferences } from '../context/PreferencesContext';
+import { CreditsWidget } from './CreditsWidget';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, canWrite, isAdmin, logout } = useAuth();
@@ -74,6 +75,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2">
+            <CreditsWidget />
+
             <button
               type="button"
               onClick={() => setLang(lang === 'en' ? 'es' : 'en')}
