@@ -441,6 +441,52 @@ export interface SeedPlan {
   lore: SeedItem[];
 }
 
+export interface SeedOptions {
+  characters_count: number;
+  locations_count: number;
+  objects_count: number;
+  lore_count: number;
+  include_protagonist: boolean;
+  include_villain: boolean;
+  include_mentor: boolean;
+  include_ally: boolean;
+  include_faction: boolean;
+  include_magic_or_tech: boolean;
+  include_mystery_hook: boolean;
+}
+
+export function emptySeedOptions(): SeedOptions {
+  return {
+    characters_count: 0,
+    locations_count: 0,
+    objects_count: 0,
+    lore_count: 0,
+    include_protagonist: false,
+    include_villain: false,
+    include_mentor: false,
+    include_ally: false,
+    include_faction: false,
+    include_magic_or_tech: false,
+    include_mystery_hook: false,
+  };
+}
+
+export function defaultNewWorkSeedOptions(): SeedOptions {
+  return {
+    characters_count: 3,
+    locations_count: 2,
+    objects_count: 2,
+    lore_count: 2,
+    include_protagonist: true,
+    include_villain: true,
+    include_mentor: false,
+    include_ally: false,
+    include_faction: false,
+    include_magic_or_tech: false,
+    include_mystery_hook: false,
+  };
+}
+
 export interface ModelConfig {
   role: ModelRole;
   provider_url: string;

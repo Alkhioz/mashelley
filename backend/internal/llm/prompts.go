@@ -1055,6 +1055,16 @@ Return STRICT JSON ONLY (no markdown fences, no commentary) matching this exact 
 	}
 }
 
+func clampSeedCount(n int) int {
+	if n < 0 {
+		return 0
+	}
+	if n > 10 {
+		return 10
+	}
+	return n
+}
+
 func BuildSeedPlanMessages(
 	work models.Work,
 	chars []models.Character,
@@ -1062,14 +1072,20 @@ func BuildSeedPlanMessages(
 	locs []models.Location,
 	lore []models.LoreEntry,
 	prompt string,
+	opts models.SeedOptions,
 ) []ChatMessage {
+	restraintRule := `- Extract ONLY entities explicitly mentioned or directly required by the user's pitch. Do NOT pad with filler characters, objects, or myths.`
+	if opts.HasConstraints() {
+		restraintRule = `- Honor every entity explicitly mentioned in the user's pitch AND satisfy all requested GENERATION TARGETS & REQUIREMENTS below. When the pitch is brief or does not name enough entities to meet the requested counts or archetypes, invent cohesive, genre-appropriate entities grounded in the work's tone, genre, and premise. For categories without an explicit target count or requirement, only include entities supported by the pitch.`
+	}
+
 	system := fmt.Sprintf(`You are a Story Bible seed planner for a fiction studio.
 Decompose the user's story seed pitch into discrete entity drafts across four categories: locations, characters, objects, and lore (mythology & folklore).
 Each item will later be passed individually to an entity generator, so each item's "notes" field MUST be self-contained (1-3 concise sentences capturing all relevant facts, roles, appearance, placement, and relationships from the seed).
 
 RULES:
 - Match the work's language (%s).
-- Extract ONLY entities explicitly mentioned or directly required by the user's pitch. Do NOT pad with filler characters, objects, or myths.
+%s
 - If the pitch does not name a character/location/object/myth, give a clear descriptive "name_hint" (e.g. "Unnamed Nurse Cousin" or "Coastal Town").
 - Do NOT re-create entities that are already registered below unless the pitch clearly introduces a distinct new entity.
 - Keep empty categories as [].
@@ -1080,7 +1096,7 @@ Return STRICT JSON ONLY (no markdown fences, no commentary) matching this exact 
   "characters": [{"name_hint": "string", "notes": "self-contained seed notes including relationships"}],
   "objects": [{"name_hint": "string", "notes": "self-contained seed notes including owner or location if stated"}],
   "lore": [{"name_hint": "string", "notes": "self-contained mythology, folklore, legend, or rule notes"}]
-}`, work.Language)
+}`, work.Language, restraintRule)
 
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("## WORK CONTEXT\nTitle: %s\nGenre: %s (%s)\nLanguage: %s\nSynopsis: %s\n",
@@ -1099,6 +1115,43 @@ Return STRICT JSON ONLY (no markdown fences, no commentary) matching this exact 
 		}
 		for _, le := range lore {
 			b.WriteString(fmt.Sprintf("- Lore: %s (ID: %s)\n", le.Name, le.ID))
+		}
+	}
+
+	if opts.HasConstraints() {
+		b.WriteString("\n## GENERATION TARGETS & REQUIREMENTS\n")
+		if charsCount := clampSeedCount(opts.CharactersCount); charsCount > 0 {
+			b.WriteString(fmt.Sprintf("- Characters target: generate at least %d distinct characters (counting requested character archetypes below toward this total, or more if additional characters are explicitly named in the pitch).\n", charsCount))
+		}
+		if locsCount := clampSeedCount(opts.LocationsCount); locsCount > 0 {
+			b.WriteString(fmt.Sprintf("- Locations target: generate at least %d distinct, atmospheric locations fitting the setting.\n", locsCount))
+		}
+		if objsCount := clampSeedCount(opts.ObjectsCount); objsCount > 0 {
+			b.WriteString(fmt.Sprintf("- Objects target: generate at least %d plot-relevant objects, tools, or artifacts (note owner or location hints where natural).\n", objsCount))
+		}
+		if loreCount := clampSeedCount(opts.LoreCount); loreCount > 0 {
+			b.WriteString(fmt.Sprintf("- Mythology & Folklore (lore) target: generate at least %d worldbuilding, myth, folklore, or institutional entries.\n", loreCount))
+		}
+		if opts.IncludeProtagonist {
+			b.WriteString("- Must include a Protagonist / Lead character in \"characters\" with a clear role and motivation.\n")
+		}
+		if opts.IncludeVillain {
+			b.WriteString("- Must include a Villain / Antagonist character in \"characters\" with clear opposition, agenda, and stakes tied to the premise.\n")
+		}
+		if opts.IncludeMentor {
+			b.WriteString("- Must include a Mentor / Guide character in \"characters\".\n")
+		}
+		if opts.IncludeAlly {
+			b.WriteString("- Must include a supporting Ally / Companion character in \"characters\".\n")
+		}
+		if opts.IncludeFaction {
+			b.WriteString("- Must include at least one Faction, Organization, or Institution entry in \"lore\" (and tie relevant characters/locations to it in their notes).\n")
+		}
+		if opts.IncludeMagicOrTech {
+			b.WriteString("- Must include at least one Magic System, Supernatural Rule, or Key Technology entry in \"lore\" describing how it works and its limits.\n")
+		}
+		if opts.IncludeMysteryHook {
+			b.WriteString("- Weave a Central Mystery or Secret hook across the planned lore, objects, or characters.\n")
 		}
 	}
 

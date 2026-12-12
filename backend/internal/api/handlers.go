@@ -139,6 +139,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/llm/models", adminOnly(s.handleListModelConfigs))
 	mux.HandleFunc("PUT /api/llm/models/{role}", adminOnly(s.handleUpsertModelConfig))
 	mux.HandleFunc("POST /api/llm/work-autofill", writerOrAdmin(s.requireAIBudget(s.handleWorkAutofill)))
+	mux.HandleFunc("POST /api/llm/bible-seed-preview", writerOrAdmin(s.requireAIBudget(s.handleBibleSeedPreview)))
+	mux.HandleFunc("POST /api/llm/bible-autofill-preview", writerOrAdmin(s.requireAIBudget(s.handleBibleAutofillPreview)))
 	mux.HandleFunc("POST /api/works/{workId}/llm/bible-autofill", writerOrAdmin(s.requireAIBudget(s.handleBibleAutofill)))
 	mux.HandleFunc("POST /api/works/{workId}/llm/bible-seed", writerOrAdmin(s.requireAIBudget(s.handleBibleSeed)))
 	mux.HandleFunc("POST /api/works/{workId}/llm/cover", writerOrAdmin(s.requireAIBudget(s.handleGenerateWorkCover)))
@@ -1524,7 +1526,8 @@ func (s *Server) handleBibleSeed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Prompt string `json:"prompt"`
+		Prompt  string             `json:"prompt"`
+		Options models.SeedOptions `json:"options,omitempty"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -1534,12 +1537,83 @@ func (s *Server) handleBibleSeed(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "prompt is required")
 		return
 	}
-	plan, err := s.Pipeline.PlanBibleSeed(r.Context(), workID, body.Prompt)
+	plan, err := s.Pipeline.PlanBibleSeed(r.Context(), workID, body.Prompt, body.Options)
 	if err != nil {
 		s.writePipelineError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"seed": plan})
+}
+
+func (s *Server) handleBibleSeedPreview(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Work    models.WorkDraft   `json:"work"`
+		Prompt  string             `json:"prompt"`
+		Options models.SeedOptions `json:"options,omitempty"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if strings.TrimSpace(body.Prompt) == "" {
+		writeError(w, http.StatusBadRequest, "prompt is required")
+		return
+	}
+	plan, err := s.Pipeline.PlanBibleSeedPreview(r.Context(), body.Work, body.Prompt, body.Options)
+	if err != nil {
+		s.writePipelineError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"seed": plan})
+}
+
+func (s *Server) handleBibleAutofillPreview(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Work       models.WorkDraft `json:"work"`
+		EntityType string           `json:"entity_type"`
+		Prompt     string           `json:"prompt"`
+		Existing   json.RawMessage  `json:"existing,omitempty"`
+		Mode       string           `json:"mode,omitempty"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	entityType := strings.TrimSpace(strings.ToLower(body.EntityType))
+	switch models.BibleEntityType(entityType) {
+	case models.BibleEntityCharacter, models.BibleEntityObject, models.BibleEntityLocation, models.BibleEntityEvent, models.BibleEntityLore:
+	default:
+		writeError(w, http.StatusBadRequest, "entity_type must be character, object, location, event, or lore")
+		return
+	}
+	if strings.TrimSpace(body.Prompt) == "" {
+		writeError(w, http.StatusBadRequest, "prompt is required")
+		return
+	}
+	mode := strings.TrimSpace(strings.ToLower(body.Mode))
+	switch mode {
+	case "":
+		existingStr := strings.TrimSpace(string(body.Existing))
+		if existingStr == "" || existingStr == "null" || existingStr == "{}" {
+			mode = "create"
+		} else {
+			mode = "edit"
+		}
+	case "create", "edit":
+	default:
+		writeError(w, http.StatusBadRequest, "mode must be create or edit")
+		return
+	}
+
+	result, err := s.Pipeline.AutofillBibleEntityPreview(r.Context(), body.Work, entityType, body.Prompt, body.Existing, mode)
+	if err != nil {
+		s.writePipelineError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"entity_type": entityType,
+		"data":        result,
+	})
 }
 
 func (s *Server) handleGenerateWorkCover(w http.ResponseWriter, r *http.Request) {

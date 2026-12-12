@@ -194,3 +194,53 @@ func TestSplitBeatSegmentsTailWordsAndSegmentMessages(t *testing.T) {
 		t.Fatalf("spanish segment prompt did not isolate editorial raya rules properly")
 	}
 }
+
+func TestBuildSeedPlanMessagesWithOptions(t *testing.T) {
+	work := models.Work{
+		Title:    "Echoes of San Marcos",
+		Genre:    "Sci-Fi",
+		Subgenre: "Gothic Mystery",
+		Language: "en",
+		Synopsis: "A foggy town hides a subterranean observatory.",
+	}
+
+	emptyMsgs := BuildSeedPlanMessages(work, nil, nil, nil, nil, "A mechanic searches for his missing cousin.", models.SeedOptions{})
+	if !strings.Contains(emptyMsgs[0].Content, "Extract ONLY entities explicitly mentioned") {
+		t.Errorf("expected restraint rule when SeedOptions is empty, got: %s", emptyMsgs[0].Content)
+	}
+	if strings.Contains(emptyMsgs[1].Content, "GENERATION TARGETS & REQUIREMENTS") {
+		t.Errorf("did not expect GENERATION TARGETS & REQUIREMENTS when SeedOptions is empty")
+	}
+
+	opts := models.SeedOptions{
+		CharactersCount:    4,
+		LocationsCount:     2,
+		ObjectsCount:       2,
+		LoreCount:          2,
+		IncludeProtagonist: true,
+		IncludeVillain:     true,
+		IncludeFaction:     true,
+		IncludeMagicOrTech: true,
+		IncludeMysteryHook: true,
+	}
+	optMsgs := BuildSeedPlanMessages(work, nil, nil, nil, nil, "A foggy mining town mystery.", opts)
+	if !strings.Contains(optMsgs[0].Content, "satisfy all requested GENERATION TARGETS & REQUIREMENTS") {
+		t.Errorf("expected target-satisfying rule when SeedOptions is populated")
+	}
+	for _, want := range []string{
+		"## GENERATION TARGETS & REQUIREMENTS",
+		"at least 4 distinct characters",
+		"at least 2 distinct, atmospheric locations",
+		"at least 2 plot-relevant objects",
+		"at least 2 worldbuilding, myth, folklore, or institutional entries",
+		"Protagonist / Lead character",
+		"Villain / Antagonist character",
+		"Faction, Organization, or Institution",
+		"Magic System, Supernatural Rule, or Key Technology",
+		"Central Mystery or Secret hook",
+	} {
+		if !strings.Contains(optMsgs[1].Content, want) {
+			t.Errorf("seed plan user prompt missing %q", want)
+		}
+	}
+}

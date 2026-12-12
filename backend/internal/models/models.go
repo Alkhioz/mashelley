@@ -488,6 +488,34 @@ type SeedPlan struct {
 	Lore       []SeedItem `json:"lore"`
 }
 
+type SeedOptions struct {
+	CharactersCount    int  `json:"characters_count,omitempty"`
+	LocationsCount     int  `json:"locations_count,omitempty"`
+	ObjectsCount       int  `json:"objects_count,omitempty"`
+	LoreCount          int  `json:"lore_count,omitempty"`
+	IncludeProtagonist bool `json:"include_protagonist,omitempty"`
+	IncludeVillain     bool `json:"include_villain,omitempty"`
+	IncludeMentor      bool `json:"include_mentor,omitempty"`
+	IncludeAlly        bool `json:"include_ally,omitempty"`
+	IncludeFaction     bool `json:"include_faction,omitempty"`
+	IncludeMagicOrTech bool `json:"include_magic_or_tech,omitempty"`
+	IncludeMysteryHook bool `json:"include_mystery_hook,omitempty"`
+}
+
+func (o SeedOptions) HasConstraints() bool {
+	return o.CharactersCount > 0 ||
+		o.LocationsCount > 0 ||
+		o.ObjectsCount > 0 ||
+		o.LoreCount > 0 ||
+		o.IncludeProtagonist ||
+		o.IncludeVillain ||
+		o.IncludeMentor ||
+		o.IncludeAlly ||
+		o.IncludeFaction ||
+		o.IncludeMagicOrTech ||
+		o.IncludeMysteryHook
+}
+
 type ModelConfig struct {
 	Role              ModelRole `json:"role"`
 	ProviderURL       string    `json:"provider_url"`

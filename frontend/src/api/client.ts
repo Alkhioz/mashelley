@@ -20,6 +20,7 @@ import type {
   ProposedStateUpdate,
   PublicInviteInfo,
   SceneEntities,
+  SeedOptions,
   SeedPlan,
   StoryEvent,
   StoryLocation,
@@ -393,8 +394,37 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  planBibleSeed: (workId: string, payload: { prompt: string }) =>
+  planBibleSeed: (workId: string, payload: { prompt: string; options?: SeedOptions }) =>
     request<{ seed: SeedPlan }>(`/api/works/${workId}/llm/bible-seed`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  planBibleSeedPreview: (payload: { work: Partial<WorkDraft>; prompt: string; options?: SeedOptions }) =>
+    request<{ seed: SeedPlan }>('/api/llm/bible-seed-preview', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  autofillBibleEntityPreview: <T extends BibleEntityType>(payload: {
+    work: Partial<WorkDraft>;
+    entity_type: T;
+    prompt: string;
+    existing?: unknown;
+    mode?: 'create' | 'edit';
+  }) =>
+    request<{
+      entity_type: T;
+      data: T extends 'character'
+        ? BibleCharacterDraft
+        : T extends 'object'
+        ? BibleObjectDraft
+        : T extends 'location'
+        ? BibleLocationDraft
+        : T extends 'lore'
+        ? BibleLoreDraft
+        : BibleEventDraft;
+    }>('/api/llm/bible-autofill-preview', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

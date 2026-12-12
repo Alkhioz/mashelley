@@ -378,6 +378,26 @@ func containsDangerousControlRune(s string) bool {
 	return false
 }
 
+func workFromDraft(d models.WorkDraft) models.Work {
+	lang := "en"
+	if strings.EqualFold(strings.TrimSpace(d.Language), "es") {
+		lang = "es"
+	}
+	meta := map[string]string{}
+	if notes := strings.TrimSpace(d.Notes); notes != "" {
+		meta["notes"] = notes
+	}
+	return models.Work{
+		Title:    strings.TrimSpace(d.Title),
+		Genre:    strings.TrimSpace(d.Genre),
+		Subgenre: strings.TrimSpace(d.Subgenre),
+		Language: lang,
+		Synopsis: strings.TrimSpace(d.Synopsis),
+		Tags:     d.Tags,
+		Metadata: meta,
+	}
+}
+
 func (p *Pipeline) AutofillBibleEntity(ctx context.Context, workID, entityType, prompt string, existing json.RawMessage, mode string) (any, error) {
 	work, err := p.Store.GetWorkByID(workID, true)
 	if err != nil {
@@ -403,13 +423,31 @@ func (p *Pipeline) AutofillBibleEntity(ctx context.Context, workID, entityType, 
 	if err != nil {
 		return nil, err
 	}
+	return p.autofillBibleEntityWithContext(ctx, *work, chars, objs, locs, lore, events, entityType, prompt, existing, mode)
+}
 
+func (p *Pipeline) AutofillBibleEntityPreview(ctx context.Context, workDraft models.WorkDraft, entityType, prompt string, existing json.RawMessage, mode string) (any, error) {
+	return p.autofillBibleEntityWithContext(ctx, workFromDraft(workDraft), nil, nil, nil, nil, nil, entityType, prompt, existing, mode)
+}
+
+func (p *Pipeline) autofillBibleEntityWithContext(
+	ctx context.Context,
+	work models.Work,
+	chars []models.Character,
+	objs []models.StoryObject,
+	locs []models.Location,
+	lore []models.LoreEntry,
+	events []models.StoryEvent,
+	entityType, prompt string,
+	existing json.RawMessage,
+	mode string,
+) (any, error) {
 	mc, err := p.Store.GetModelConfig(models.ModelRoleBibleAssistant)
 	if err != nil {
 		return nil, err
 	}
 
-	msgs, err := BuildBibleAutofillMessages(*work, chars, objs, locs, lore, events, entityType, prompt, existing, mode)
+	msgs, err := BuildBibleAutofillMessages(work, chars, objs, locs, lore, events, entityType, prompt, existing, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -543,7 +581,7 @@ func (p *Pipeline) AutofillWork(ctx context.Context, prompt string, existing jso
 	return &out, nil
 }
 
-func (p *Pipeline) PlanBibleSeed(ctx context.Context, workID, prompt string) (*models.SeedPlan, error) {
+func (p *Pipeline) PlanBibleSeed(ctx context.Context, workID, prompt string, opts models.SeedOptions) (*models.SeedPlan, error) {
 	work, err := p.Store.GetWorkByID(workID, true)
 	if err != nil {
 		return nil, err
@@ -564,11 +602,28 @@ func (p *Pipeline) PlanBibleSeed(ctx context.Context, workID, prompt string) (*m
 	if err != nil {
 		return nil, err
 	}
+	return p.planBibleSeedWithContext(ctx, *work, chars, objs, locs, lore, prompt, opts)
+}
+
+func (p *Pipeline) PlanBibleSeedPreview(ctx context.Context, workDraft models.WorkDraft, prompt string, opts models.SeedOptions) (*models.SeedPlan, error) {
+	return p.planBibleSeedWithContext(ctx, workFromDraft(workDraft), nil, nil, nil, nil, prompt, opts)
+}
+
+func (p *Pipeline) planBibleSeedWithContext(
+	ctx context.Context,
+	work models.Work,
+	chars []models.Character,
+	objs []models.StoryObject,
+	locs []models.Location,
+	lore []models.LoreEntry,
+	prompt string,
+	opts models.SeedOptions,
+) (*models.SeedPlan, error) {
 	mc, err := p.Store.GetModelConfig(models.ModelRoleBibleAssistant)
 	if err != nil {
 		return nil, err
 	}
-	msgs := BuildSeedPlanMessages(*work, chars, objs, locs, lore, prompt)
+	msgs := BuildSeedPlanMessages(work, chars, objs, locs, lore, prompt, opts)
 	raw, err := p.Client.ChatCompletion(ctx, *mc, msgs)
 	if err != nil {
 		return nil, err

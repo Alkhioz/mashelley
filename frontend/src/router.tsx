@@ -12,6 +12,7 @@ import { usePreferences } from './context/PreferencesContext';
 import { AppShell } from './components/AppShell';
 import { LoginPage } from './pages/LoginPage';
 import { WorksPage } from './pages/WorksPage';
+import { NewWorkPage } from './pages/NewWorkPage';
 import { WorkIndexPage } from './pages/WorkIndexPage';
 import { ReaderPage } from './pages/ReaderPage';
 import { StudioPage } from './pages/StudioPage';
@@ -76,6 +77,19 @@ const worksRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
   component: WorksPage,
+});
+
+const newWorkRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/works/new',
+  component: function ProtectedNewWork() {
+    const { canWrite } = useAuth();
+    const { t } = usePreferences();
+    if (!canWrite) {
+      return <div className="p-8 text-sm text-red-700">{t('auth.writerRequired')}</div>;
+    }
+    return <NewWorkPage />;
+  },
 });
 
 const workIndexRoute = createRoute({
@@ -171,6 +185,7 @@ const routeTree = rootRoute.addChildren([
   loginRoute,
   inviteAcceptRoute,
   worksRoute,
+  newWorkRoute,
   workIndexRoute,
   readerRoute,
   studioRoute,

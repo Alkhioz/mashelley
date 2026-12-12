@@ -584,6 +584,11 @@ func TestBibleAssistantRoleAndAutofill(t *testing.T) {
 
 	rrSeed := doReq(t, h, http.MethodPost, "/api/works/"+workID+"/llm/bible-seed", map[string]any{
 		"prompt": "gothic scifi adventure in San Marcos with Valeria and Astrolabe",
+		"options": map[string]any{
+			"characters_count": 3,
+			"locations_count":  2,
+			"include_villain":  true,
+		},
 	}, writerCookies)
 	if rrSeed.Code != http.StatusOK {
 		t.Fatalf("bible-seed failed: %d %s", rrSeed.Code, rrSeed.Body.String())
@@ -596,7 +601,56 @@ func TestBibleAssistantRoleAndAutofill(t *testing.T) {
 		t.Errorf("unexpected seed counts: %+v", seedResp.Seed)
 	}
 
-	// Reader blocked from work-autofill, bible-seed, and lore
+	// Preview seed & entity autofill before a work exists in DB
+	rrSeedPrev := doReq(t, h, http.MethodPost, "/api/llm/bible-seed-preview", map[string]any{
+		"work": map[string]any{
+			"title":    "Echoes of San Marcos",
+			"genre":    "Sci-Fi",
+			"subgenre": "Gothic Mystery",
+			"language": "en",
+			"synopsis": "A mechanic searches for his missing cousin.",
+		},
+		"prompt": "foggy mountain town mystery",
+		"options": map[string]any{
+			"characters_count":    3,
+			"include_protagonist": true,
+			"include_villain":     true,
+		},
+	}, writerCookies)
+	if rrSeedPrev.Code != http.StatusOK {
+		t.Fatalf("bible-seed-preview failed: %d %s", rrSeedPrev.Code, rrSeedPrev.Body.String())
+	}
+	var seedPrevResp struct {
+		Seed models.SeedPlan `json:"seed"`
+	}
+	_ = json.Unmarshal(rrSeedPrev.Body.Bytes(), &seedPrevResp)
+	if len(seedPrevResp.Seed.Characters) != 1 || len(seedPrevResp.Seed.Locations) != 1 {
+		t.Errorf("unexpected preview seed counts: %+v", seedPrevResp.Seed)
+	}
+
+	rrFillPrev := doReq(t, h, http.MethodPost, "/api/llm/bible-autofill-preview", map[string]any{
+		"work": map[string]any{
+			"title":    "Echoes of San Marcos",
+			"genre":    "Sci-Fi",
+			"language": "en",
+		},
+		"entity_type": "character",
+		"prompt":      "Valeria: missing nurse",
+		"mode":        "create",
+	}, writerCookies)
+	if rrFillPrev.Code != http.StatusOK {
+		t.Fatalf("bible-autofill-preview failed: %d %s", rrFillPrev.Code, rrFillPrev.Body.String())
+	}
+	var fillPrevResp struct {
+		EntityType string                     `json:"entity_type"`
+		Data       models.BibleCharacterDraft `json:"data"`
+	}
+	_ = json.Unmarshal(rrFillPrev.Body.Bytes(), &fillPrevResp)
+	if fillPrevResp.Data.Name != "Maren Voss" || fillPrevResp.Data.CurrentLocationID != nil {
+		t.Errorf("unexpected preview character draft: %+v", fillPrevResp.Data)
+	}
+
+	// Reader blocked from work-autofill, bible-seed, preview endpoints, and lore
 	_ = doReq(t, h, http.MethodPost, "/api/admin/users", map[string]any{
 		"username": "reader2",
 		"password": "readerpass123",
@@ -612,6 +666,12 @@ func TestBibleAssistantRoleAndAutofill(t *testing.T) {
 	readerCookies := loginReader.Result().Cookies()
 	if rr := doReq(t, h, http.MethodPost, "/api/llm/work-autofill", map[string]any{"prompt": "x"}, readerCookies); rr.Code != http.StatusForbidden {
 		t.Errorf("expected reader 403 on work-autofill, got %d", rr.Code)
+	}
+	if rr := doReq(t, h, http.MethodPost, "/api/llm/bible-seed-preview", map[string]any{"prompt": "x"}, readerCookies); rr.Code != http.StatusForbidden {
+		t.Errorf("expected reader 403 on bible-seed-preview, got %d", rr.Code)
+	}
+	if rr := doReq(t, h, http.MethodPost, "/api/llm/bible-autofill-preview", map[string]any{"entity_type": "character", "prompt": "x"}, readerCookies); rr.Code != http.StatusForbidden {
+		t.Errorf("expected reader 403 on bible-autofill-preview, got %d", rr.Code)
 	}
 	if rr := doReq(t, h, http.MethodPost, "/api/works/"+workID+"/llm/bible-seed", map[string]any{"prompt": "x"}, readerCookies); rr.Code != http.StatusForbidden {
 		t.Errorf("expected reader 403 on bible-seed, got %d", rr.Code)
